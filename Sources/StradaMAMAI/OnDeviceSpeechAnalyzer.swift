@@ -104,6 +104,7 @@ enum OnDeviceSpeechAnalyzer {
 
 #if os(macOS) && canImport(Speech) && canImport(AVFoundation) && !compiler(>=6.2)
 import Foundation
+import StradaMAMCore
 
 /// Stand-in for builds made with an SDK older than macOS 26: never used, since `isBuilt` is false.
 @available(macOS 26.0, *)

@@ -111,7 +111,7 @@ struct StudioWebView: NSViewRepresentable {
             self.parent = parent
             super.init()
             reloadObserver = NotificationCenter.default.addObserver(forName: .samReloadWorkspace, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.webView?.reload() }
+                MainActor.assumeIsolated { _ = self?.webView?.reload() }
             }
             if parent.offersHostUpdate {
                 updateObserver = NotificationCenter.default.addObserver(forName: .samDownloadHostUpdate, object: nil, queue: .main) { [weak self] _ in

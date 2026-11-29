@@ -38,7 +38,8 @@ import Testing
                              "-t", "4", "-c:v", "libx264", "-movflags", "+faststart", proxyFile.path]
         try encoder.run()
         encoder.waitUntilExit()
-        try #require(encoder.terminationStatus == 0)
+        let check1 = encoder.terminationStatus == 0  // a local keeps #require compiling with older Xcode
+        try #require(check1)
         let proxyBytes = try Data(contentsOf: proxyFile)
         var clip = Asset(sourcePath: folder.appendingPathComponent("Original.mov").path,
                          width: 320, height: 180, frameRate: .fps24, durationFrames: 96)
@@ -87,7 +88,8 @@ import Testing
         node.environment = environment
         try node.run()
         node.waitUntilExit()
-        try #require(node.terminationStatus == 0)
+        let check2 = node.terminationStatus == 0  // a local keeps #require compiling with older Xcode
+        try #require(check2)
         #expect(try fixture.api.audit.verify().ok)
     }
 }

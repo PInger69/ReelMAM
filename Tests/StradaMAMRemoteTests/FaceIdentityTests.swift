@@ -78,7 +78,8 @@ import StradaMAMAI
                                    query:q,headers:["x-stradaxr":"1","authorization":"Bearer "+(token ?? owner.token)]),peer:"fixture")
         }
         func decode<T:Decodable>(_ type:T.Type,_ response:HTTPResponse) throws -> T {
-            try #require(response.status==200)
+            let check1 = response.status == 200  // a local keeps #require compiling with older Xcode
+            try #require(check1)
             guard case let .data(data)=response.body else { throw URLError(.badServerResponse) }
             return try JSONDecoder().decode(type,from:data)
         }

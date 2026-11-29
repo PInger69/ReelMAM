@@ -94,7 +94,8 @@ import StradaMAMCore
             p.arguments = ["-v","error","-nostdin","-n"] + args
             p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
             try p.run(); p.waitUntilExit()
-            try #require(p.terminationStatus == 0)
+            let check1 = p.terminationStatus == 0  // a local keeps #require compiling with older Xcode
+            try #require(check1)
         }
         try ffmpeg(["-f","lavfi","-i","color=blue:size=320x240:rate=25","-f","lavfi","-i","sine=r=48000","-t","0.4",
                     "-map","0:v","-map","1:a","-c:v","libx264","-c:a","pcm_s24le",source.path])
@@ -287,7 +288,8 @@ import StradaMAMCore
             p.arguments = ["-v","error","-nostdin","-y"] + args
             p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
             try p.run(); p.waitUntilExit()
-            try #require(p.terminationStatus == 0)
+            let check2 = p.terminationStatus == 0  // a local keeps #require compiling with older Xcode
+            try #require(check2)
         }
         let source = media.appendingPathComponent("Shot.mxf")
         try ffmpeg(["-f","lavfi","-i","color=blue:size=320x240:rate=25","-f","lavfi","-i","sine=r=48000","-t","0.40",
@@ -322,7 +324,8 @@ import StradaMAMCore
         }
         func submitAndWait() async throws -> PreviewProgress {
             let count = try registry.previews.enqueue(project: project.id, assetID: asset.id, root: managed.path, registry: registry)
-            try #require(count == 1)
+            let check3 = count == 1  // a local keeps #require compiling with older Xcode
+            try #require(check3)
             for _ in 0..<300 {
                 let status = try registry.previews.status(project.id)
                 if status.queued + status.running == 0 { return status }

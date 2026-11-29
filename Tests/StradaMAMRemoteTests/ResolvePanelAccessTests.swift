@@ -40,7 +40,8 @@ import StradaMAMCore
         let scope = "/v1/p/" + project.id
         let pair = scope + "/resolve-panel"
         func decode<T: Decodable>(_ response: HTTPResponse, as: T.Type) throws -> T {
-            try #require(response.status == 200)
+            let check1 = response.status == 200  // a local keeps #require compiling with older Xcode
+            try #require(check1)
             guard case let .data(data) = response.body else { throw URLError(.badServerResponse) }
             return try JSONDecoder().decode(T.self, from: data)
         }
@@ -143,7 +144,8 @@ import StradaMAMCore
                                peer: "test")
         }
         func decode<T: Decodable>(_ response: HTTPResponse, as: T.Type) throws -> T {
-            try #require(response.status == 200)
+            let check2 = response.status == 200  // a local keeps #require compiling with older Xcode
+            try #require(check2)
             guard case let .data(data) = response.body else { throw URLError(.badServerResponse) }
             return try JSONDecoder().decode(T.self, from: data)
         }

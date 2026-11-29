@@ -21,7 +21,8 @@ import Testing
                              "-t", "6", "-c:v", "libx264", "-c:a", "pcm_f32le", proxyFile.path]
         try encoder.run()
         encoder.waitUntilExit()
-        try #require(encoder.terminationStatus == 0)
+        let check1 = encoder.terminationStatus == 0  // a local keeps #require compiling with older Xcode
+        try #require(check1)
         let before = try Data(contentsOf: proxyFile)
         let owner = try fixture.user("owner@peaks.test")
         let viewer = try fixture.user("viewer@peaks.test")
@@ -51,7 +52,8 @@ import Testing
             for _ in 0..<100 {
                 let response = fixture.request(route, token: viewerToken, query: ["at": String(seconds), "input": "proxy"])
                 if response.status != 202 {
-                    try #require(response.status == 200)
+                    let check2 = response.status == 200  // a local keeps #require compiling with older Xcode
+                    try #require(check2)
                     guard case let .data(data) = response.body else { throw URLError(.badServerResponse) }
                     return try JSONDecoder().decode(AudioPeakMeter.Segment.self, from: data)
                 }

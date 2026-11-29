@@ -51,7 +51,8 @@ import StradaMAMMedia
             process.arguments = ["-hide_banner", "-loglevel", "error", "-nostdin"] + args
             try process.run()
             process.waitUntilExit()
-            try #require(process.terminationStatus == 0)
+            let check1 = process.terminationStatus == 0  // a local keeps #require compiling with older Xcode
+            try #require(check1)
         }
         var movieInput = ["-f", "lavfi", "-i", "color=\(color):size=320x180:rate=24:duration=\(duration)"]
         if stereoMeter {

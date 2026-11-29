@@ -35,7 +35,8 @@ import Testing
         try catalog.replaceTranscript(assetID: asset.id, with: segments)
 
         func data(_ response: HTTPResponse) throws -> Data {
-            try #require(response.status == 200)
+            let check1 = response.status == 200  // a local keeps #require compiling with older Xcode
+            try #require(check1)
             guard case let .data(data) = response.body else { throw URLError(.badServerResponse) }
             return data
         }

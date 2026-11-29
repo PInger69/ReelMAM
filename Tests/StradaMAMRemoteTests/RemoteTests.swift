@@ -295,7 +295,8 @@ private final class FakeWatermarker: ProxyDeliveryProvider, @unchecked Sendable 
         }
         #expect(try f.catalog.publishFaces(samples, assetID: asset, revision: item.revision, from: 0, to: 240, complete: true))
         let people = try scanner.people(catalog: f.catalog, roots: [root], named: false, offset: 0, limit: 10).people
-        try #require(people.count == 2)
+        let check1 = people.count == 2  // a local keeps #require compiling with older Xcode
+        try #require(check1)
         let original = people[0].person, extra = people[1].person
         #expect(try f.catalog.nameFaceGroup(assetID: asset, personID: original, previous: "", name: "Greg"))
         #expect(try f.catalog.nameFaceGroup(assetID: asset, personID: extra, previous: "", name: "Temporary"))
@@ -1117,7 +1118,8 @@ private func makeSelfSignedIdentity() throws -> (SecIdentity, SecCertificate) {
                        "-f", "lavfi", "-i", "sine=frequency=330:duration=30", "-pix_fmt", "yuv420p",
                        "-c:v", "libx265", "-preset", "veryfast", "-tag:v", "hvc1", "-c:a", "aac", "-timecode", "01:00:00:00", clip.path]
         try p.run(); p.waitUntilExit()
-        try #require(p.terminationStatus == 0)
+        let check2 = p.terminationStatus == 0  // a local keeps #require compiling with older Xcode
+        try #require(check2)
         if let output = ProcessInfo.processInfo.environment["STRADAXR_DEMO_MEDIA_FILE"] {
             try clip.path.write(toFile: output, atomically: true, encoding: .utf8)
         }

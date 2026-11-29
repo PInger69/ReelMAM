@@ -27,7 +27,8 @@ import StradaMAMMedia
         ffmpeg.arguments = ["-v","error"] + input + ["-an","-t","1","-r","24","-c:v","libx264",url.path]
         try ffmpeg.run()
         ffmpeg.waitUntilExit()
-        try #require(ffmpeg.terminationStatus == 0)
+        let check1 = ffmpeg.terminationStatus == 0  // a local keeps #require compiling with older Xcode
+        try #require(check1)
         try catalog.save(ProxyRecord(assetID: asset.id, path: url.path, preset: .h264_720, status: .ready))
 
         let grants = try GrantStore()

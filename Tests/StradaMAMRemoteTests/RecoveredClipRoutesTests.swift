@@ -32,7 +32,8 @@ import StradaMAMCore
         let prefix = "/v1/p/\(project.id)"
         func get<T: Decodable>(_ route: String, as type: T.Type, query: [String: String] = [:]) throws -> T {
             let response = fixture.request(prefix + route, token: token, query: query)
-            try #require(response.status == 200)
+            let check1 = response.status == 200  // a local keeps #require compiling with older Xcode
+            try #require(check1)
             guard case let .data(data) = response.body else { throw URLError(.badServerResponse) }
             return try JSONDecoder().decode(type, from: data)
         }

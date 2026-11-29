@@ -40,7 +40,8 @@ import Testing
     private func pcm(_ url: URL, track index: Int) async throws -> Data {
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let tracks = try await asset.loadTracks(withMediaType: .audio)
-        try #require(tracks.count == 2)
+        let check1 = tracks.count == 2  // a local keeps #require compiling with older Xcode
+        try #require(check1)
         let track = tracks[index]
         let decodable = try await track.load(.isDecodable)
         try #require(decodable)

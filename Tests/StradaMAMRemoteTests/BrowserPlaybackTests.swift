@@ -18,7 +18,8 @@ import StradaMAMMedia
         gen.executableURL = URL(fileURLWithPath:tools.ffmpeg)
         gen.arguments = ["-v","error","-f","lavfi","-i","color=c=red:s=160x90:r=24","-t","1","-c:v","prores_ks",file.path]
         try gen.run(); gen.waitUntilExit()
-        try #require(gen.terminationStatus == 0)
+        let check1 = gen.terminationStatus == 0  // a local keeps #require compiling with older Xcode
+        try #require(check1)
         let original = try Data(contentsOf:file)
         let catalog = try Catalog.inMemory()
         let registry = try StudioProjects(directory:root.appendingPathComponent("Registry"),studio:catalog)

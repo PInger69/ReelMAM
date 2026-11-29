@@ -221,7 +221,8 @@ import StradaMAMMedia
         generator.executableURL = URL(fileURLWithPath: tools.ffmpeg)
         generator.arguments = ["-v","error","-f","lavfi","-i","color=c=red:s=80x64:r=24","-t","1","-c:v","libx264",clip.path]
         try generator.run(); generator.waitUntilExit()
-        try #require(generator.terminationStatus == 0)
+        let check1 = generator.terminationStatus == 0  // a local keeps #require compiling with older Xcode
+        try #require(check1)
         let studio = try Catalog.inMemory()
         let registry = try StudioProjects(directory: root.appendingPathComponent("Catalogs"), studio: studio)
         let project = try registry.create(name: "Originals", customer: "")

@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 public enum NativeMedia {
     /// Containers AVFoundation opens without extra components.
     public static func canOpen(path: String) -> Bool {
-        ["mov", "mp4", "m4v", "qt"].contains((path as NSString).pathExtension.lowercased())
+        FormatIdentity.isAudio(path) || ["mov", "mp4", "m4v", "qt"].contains((path as NSString).pathExtension.lowercased())
     }
 
     public struct Probe: Sendable {
@@ -23,12 +23,33 @@ public enum NativeMedia {
 
     // MARK: Probe
 
-    /// Reads a clip's technical metadata. Returns nil when the file has no picture track.
+    /// Reads a clip's technical metadata. Identifies picture and audio-only tracks.
     public static func probe(path: String) async throws -> Probe? {
         let url = URL(fileURLWithPath: path)
         let source = AVURLAsset(url: url)
-        guard let video = try await source.loadTracks(withMediaType: .video).first,
-              let format = try await video.load(.formatDescriptions).first else { return nil }
+        let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.int64Value ?? 0
+        let created = try? await source.load(.creationDate)?.load(.dateValue)
+
+        let audio = try await source.loadTracks(withMediaType: .audio)
+        var channels = 0
+        for track in audio {
+            if let description = try await track.load(.formatDescriptions).first,
+               let basic = CMAudioFormatDescriptionGetStreamBasicDescription(description) {
+                channels += Int(basic.pointee.mChannelsPerFrame)
+            }
+        }
+        guard let video = try await source.loadTracks(withMediaType: .video).first else {
+            guard !audio.isEmpty else { return nil }
+            let duration = try await source.load(.duration).seconds
+            let rate = FrameRate.fps24
+            var asset = Asset(sourcePath: path, fileSize: size, container: url.pathExtension.lowercased(),
+                              frameRate: rate, durationFrames: duration.isFinite && (0...Double(Int32.max)).contains(duration) ? rate.frames(forSeconds: duration) : 0,
+                              audioChannels: channels, formatName: url.pathExtension.uppercased() + " audio",
+                              scan: .unknown, capturedAt: created)
+            asset.detectedMediaKind = .audio
+            return Probe(asset: asset, embeddedAssetID: await embeddedAssetID(in: source))
+        }
+        guard let format = try await video.load(.formatDescriptions).first else { return nil }
 
         let dimensions = CMVideoFormatDescriptionGetDimensions(format)
         let fourCC = fourCharacterCode(CMFormatDescriptionGetMediaSubType(format))
@@ -47,25 +68,13 @@ public enum NativeMedia {
         let aspectH = (aspect?[kCMFormatDescriptionKey_PixelAspectRatioHorizontalSpacing as String] as? NSNumber)?.intValue ?? 1
         let aspectV = (aspect?[kCMFormatDescriptionKey_PixelAspectRatioVerticalSpacing as String] as? NSNumber)?.intValue ?? 1
 
-        var channels = 0
-        for track in try await source.loadTracks(withMediaType: .audio) {
-            for description in try await track.load(.formatDescriptions) {
-                if let basic = CMAudioFormatDescriptionGetStreamBasicDescription(description) {
-                    channels += Int(basic.pointee.mChannelsPerFrame)
-                }
-            }
-        }
-
         let timecode = try await readTimecode(from: source)
         let codec = codecName(forFourCC: fourCC)
         let identity = FormatIdentity.identify(fileExtension: url.pathExtension, codec: codec, codecTag: fourCC)
-        let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.int64Value ?? 0
-        let created = try? await source.load(.creationDate)?.load(.dateValue)
-
         // If AVFoundation says it can decode the picture, the native pipeline handles the clip
         // whatever the codec is called.
         let decodable = (try? await video.load(.isDecodable)) ?? false
-        let asset = Asset(
+        var asset = Asset(
             sourcePath: path, fileSize: size, decodePath: decodable ? .avFoundation : identity.decodePath,
             container: url.pathExtension.lowercased(), videoCodec: codec,
             width: Int(dimensions.width), height: Int(dimensions.height), frameRate: rate,
@@ -77,6 +86,11 @@ public enum NativeMedia {
             scan: fieldCount > 1 ? .interlacedTopFirst : .progressive,
             pixelAspect: (max(aspectH, 1), max(aspectV, 1)), capturedAt: created)
 
+        asset.detectedMediaKind = .video
+        return Probe(asset: asset, embeddedAssetID: await embeddedAssetID(in: source))
+    }
+
+    private static func embeddedAssetID(in source: AVURLAsset) async -> String? {
         var embeddedID: String?
         var items = (try? await source.load(.metadata)) ?? []
         for format in (try? await source.load(.availableMetadataFormats)) ?? [] {
@@ -90,7 +104,7 @@ public enum NativeMedia {
                 embeddedID = try? await item.load(.stringValue)
             }
         }
-        return Probe(asset: asset, embeddedAssetID: embeddedID)
+        return embeddedID
     }
 
     private static func fourCharacterCode(_ code: FourCharCode) -> String {
@@ -275,10 +289,10 @@ public enum NativeMedia {
             throw RenderError.cannotConfigure("the timecode track")
         }
 
-        writer.metadata = [
-            metadataItem(ProxyMetadataKey.assetID, asset.id),
-            metadataItem(ProxyMetadataKey.sourcePath, asset.sourcePath),
-        ]
+        writer.metadata = [metadataItem(ProxyMetadataKey.assetID, asset.id)]
+        if !plan.preset.isForRemoteViewing {
+            writer.metadata.append(metadataItem(ProxyMetadataKey.sourcePath, asset.sourcePath))
+        }
 
         guard reader.startReading() else {
             throw RenderError.failed(reader.error?.localizedDescription ?? "could not start reading")

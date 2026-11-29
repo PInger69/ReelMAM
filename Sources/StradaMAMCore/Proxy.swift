@@ -77,7 +77,7 @@ public enum ProxyNaming: String, Codable, CaseIterable, Sendable {
         switch self {
         case .sameName: return "Proxy library, same file name"
         case .premiereSuffix: return "Proxy library, “_Proxy” suffix (Premiere convention)"
-        case .besideSource: return "“Proxy” folder beside each source (Resolve auto-link)"
+        case .besideSource: return "“Proxy” folder beside each source"
         }
     }
 
@@ -89,6 +89,22 @@ public enum ProxyNaming: String, Codable, CaseIterable, Sendable {
     public func proxyPath(for asset: Asset, root: String, preset: ProxyPreset) -> String {
         guard preset.isForRemoteViewing else { return proxyPath(for: asset, root: root) }
         return ProxyNaming.sameName.proxyPath(for: asset, root: (root as NSString).appendingPathComponent(Self.remoteFolderName))
+    }
+
+    /// Catalog storage keeps each asset and preset independent of filenames and source moves.
+    public func catalogPath(for asset: Asset, root: String, preset: ProxyPreset, revision: String) -> String {
+        let source = asset.sourcePath as NSString
+        let parent: String
+        if preset.isForRemoteViewing {
+            parent = (root as NSString).appendingPathComponent(Self.remoteFolderName)
+        } else if self == .besideSource {
+            parent = source.deletingLastPathComponent + "/Proxy"
+        } else {
+            parent = root
+        }
+        let base = (asset.fileName as NSString).deletingPathExtension
+        let suffix = self == .premiereSuffix && !preset.isForRemoteViewing ? Self.suffix : ""
+        return parent + "/" + preset.rawValue + "/" + asset.id + "/" + revision + "/" + base + suffix + ".mov"
     }
 
     public static let remoteFolderName = "Remote"
@@ -121,8 +137,10 @@ public enum ProxyNaming: String, Codable, CaseIterable, Sendable {
 /// Metadata keys written into every proxy so it can always be traced back to its source,
 /// even after it has been renamed, moved, or passed through an NLE.
 public enum ProxyMetadataKey {
+    public static let sourceRevision = "com.stradaxr.mam.source-revision"
     public static let assetID = "com.stradaxr.mam.asset-id"
     public static let sourcePath = "com.stradaxr.mam.source-path"
+    public static let editorialColorProfile = "com.stradaxr.mam.editorial-color-profile"
     /// The keys written before a spelling correction. Proxies made then are still recognised.
     public static let legacyAssetID = "com.stadaxr.mam.asset-id"
     public static let legacySourcePath = "com.stadaxr.mam.source-path"
@@ -203,7 +221,7 @@ public struct ProxyRenderPlan: Sendable {
         case .software, .native:
             break
         }
-        args += ["-i", asset.sourcePath, "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0"]
+        args += ["-i", asset.sourcePath, "-map", "0:v:0", "-map", "0:a?", "-map_metadata", preset.isForRemoteViewing ? "-1" : "0"]
 
         if pipeline == .videoToolboxGPU {
             args += ["-vf", "scale_vt=w=\(outputWidth):h=\(height)"]
@@ -250,9 +268,11 @@ public struct ProxyRenderPlan: Sendable {
         args += ["-timecode", asset.startTimecode.description]
         // The reel name lives on the video stream; the MOV muxer copies it into the timecode track.
         if let reel = asset.reelName, !reel.isEmpty { args += ["-metadata:s:v:0", "reel_name=\(reel)"] }
-        args += ["-metadata", "\(ProxyMetadataKey.assetID)=\(asset.id)",
-                 "-metadata", "\(ProxyMetadataKey.sourcePath)=\(asset.sourcePath)",
-                 "-movflags", "+use_metadata_tags", "-f", "mov", outputPath]
+        args += ["-metadata", "\(ProxyMetadataKey.assetID)=\(asset.id)"]
+        if !preset.isForRemoteViewing {
+            args += ["-metadata", "\(ProxyMetadataKey.sourcePath)=\(asset.sourcePath)"]
+        }
+        args += ["-movflags", "+use_metadata_tags", "-f", "mov", outputPath]
         return args
     }
 }

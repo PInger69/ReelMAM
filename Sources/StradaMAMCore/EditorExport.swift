@@ -62,7 +62,8 @@ public enum EditorExport {
         }
         switch target {
         case .finalCutPro, .davinciResolve:
-            return fcpxml(usable, media: media, collectionName: collectionName)
+            return fcpxml(usable, media: media, collectionName: collectionName,
+                          identifyAssets: target == .finalCutPro && media == .sources)
         case .premierePro:
             return xmeml(usable, media: media, collectionName: collectionName)
         }
@@ -111,7 +112,8 @@ public enum EditorExport {
         }
     }
 
-    private static func fcpxml(_ clips: [EditorClip], media: EditorMedia, collectionName: String) -> String {
+    private static func fcpxml(_ clips: [EditorClip], media: EditorMedia, collectionName: String,
+                               identifyAssets: Bool) -> String {
         var resources: [String] = []
         var eventItems: [String] = []
         var formatIDs: [String: String] = [:]
@@ -151,8 +153,9 @@ public enum EditorExport {
             case .proxies:
                 reps.append("<media-rep kind=\"original-media\" src=\"\(escape(fileURL(clip.proxyPath ?? asset.sourcePath, localhost: false)))\"/>")
             }
+            let uid = identifyAssets ? " uid=\"com.stradaxr.mam.\(escape(asset.id))\"" : ""
             resources.append("""
-                    <asset id="\(assetID)" name="\(name)" start="\(start)" duration="\(duration)" hasVideo="1" format="\(formatID)"\(audio)>
+                    <asset id="\(assetID)"\(uid) name="\(name)" start="\(start)" duration="\(duration)" hasVideo="1" format="\(formatID)"\(audio)>
                         \(reps.joined(separator: "\n            "))
                     </asset>
                 """)
@@ -263,5 +266,74 @@ public enum EditorExport {
             </xmeml>
 
             """
+    }
+}
+
+/// Portable lookup for conforming an edit made on proxies exported by Strada.
+public struct EditorProxyManifest: Codable, Sendable {
+    public struct Clip: Codable, Sendable {
+        public let assetID: String
+        public let originalFingerprint: String?
+        public let originalPath: String
+        public let proxyPath: String
+        public let editorProxyPath: String
+        public let startTimecodeFrames: Int
+        public let dropFrame: Bool
+        public let rateNumerator: Int
+        public let rateDenominator: Int
+        public let durationFrames: Int
+        public let audioChannels: Int
+    }
+
+    public let version: Int
+    public let clips: [Clip]
+
+    public init(clips: [EditorClip], pathMappings: [PathMapping] = []) {
+        version = 1
+        self.clips = clips.compactMap { clip in
+            guard let path = clip.proxyPath else { return nil }
+            let asset = clip.asset
+            return Clip(assetID: asset.id, originalFingerprint: asset.fingerprint,
+                        originalPath: asset.sourcePath, proxyPath: path,
+                        editorProxyPath: PathMapping.toEditor(path, using: pathMappings),
+                        startTimecodeFrames: asset.startTimecodeFrames, dropFrame: asset.dropFrame,
+                        rateNumerator: asset.frameRateNum, rateDenominator: asset.frameRateDen,
+                        durationFrames: asset.durationFrames, audioChannels: asset.audioChannels)
+        }
+    }
+
+    public func matches(proxyPath: String, mappedPath: String?) -> [Clip] {
+        let exact = clips.filter { $0.editorProxyPath == proxyPath || $0.proxyPath == mappedPath }
+        if !exact.isEmpty { return exact }
+
+        // A copied proxy tree retains the unique render directory even under a new mount point.
+        func components(_ path: String) -> [Substring] {
+            path.split { $0 == "/" || $0 == "\\" }
+        }
+        let proposed = components(proxyPath).suffix(2)
+        guard proposed.count == 2, UUID(uuidString: String(proposed[proposed.startIndex])) != nil else { return [] }
+        return clips.filter { components($0.editorProxyPath).suffix(2) == proposed }
+    }
+
+    public static func url(beside document: URL) -> URL {
+        document.deletingPathExtension().appendingPathExtension("strada-proxies.json")
+    }
+}
+
+extension EditorExport {
+    /// Keeps the interchange file and its conform manifest together.
+    public static func write(to url: URL, clips: [EditorClip], target: EditorTarget, media: EditorMedia,
+                             collectionName: String = "StradaXR A.I. MAM", pathMappings: [PathMapping] = []) throws -> [URL] {
+        var files = [url]
+        if media == .proxies {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let sidecar = EditorProxyManifest.url(beside: url)
+            try encoder.encode(EditorProxyManifest(clips: clips, pathMappings: pathMappings)).write(to: sidecar, options: .atomic)
+            files.append(sidecar)
+        }
+        try document(for: clips, target: target, media: media, collectionName: collectionName,
+                     pathMappings: pathMappings).write(to: url, atomically: true, encoding: .utf8)
+        return files
     }
 }

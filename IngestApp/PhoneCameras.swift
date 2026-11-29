@@ -1,6 +1,8 @@
 import Foundation
 import ImageCaptureCore
 import Observation
+import StradaMAMCore
+import StradaMAMMedia
 import UniformTypeIdentifiers
 
 /// iPhones and cameras connected by cable. They do not appear as volumes, so their clips are
@@ -30,21 +32,27 @@ final class PhoneCameras: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
         var errorDescription: String? {
             switch self {
             case .notConnected(let name): return "\(name) is not connected any more."
-            case .locked(let name): return "\(name) is locked. Unlock it, tap Trust if it asks, and scan again."
-            case .noAnswer(let name): return "\(name) did not list its clips. Unlock it, tap Trust if it asks, and scan again."
+            case .locked(let name): return "\(name) is restricting media access. Unlock it and tap Trust if prompted. Ingest will scan automatically."
+            case .noAnswer(let name): return "\(name) did not finish listing its media. Keep it connected and unlocked while its library loads."
             case .failed(let reason): return reason
             }
         }
     }
 
     private(set) var cameras: [Camera] = []
+    @ObservationIgnored var onCatalogChange: (() -> Void)?
 
     @ObservationIgnored private let browser = ICDeviceBrowser()
     @ObservationIgnored private var devices: [String: ICCameraDevice] = [:]
     @ObservationIgnored private var whenReady: [String: [(Result<Void, Error>) -> Void]] = [:]
     @ObservationIgnored private var ready: Set<String> = []
-    /// Devices that said they are locked; cleared when they say they are unlocked.
-    @ObservationIgnored private var locked: Set<String> = []
+    // Discovery can report restricted even after Image Capture delivers the newer unlock event.
+    @ObservationIgnored private var reportedRestriction: [String: Bool] = [:]
+
+    private func mediaIsRestricted(_ device: ICCameraDevice) -> Bool {
+        reportedRestriction[Self.key(device)] ?? device.isAccessRestrictedAppleDevice
+    }
+
     @ObservationIgnored private var files: [String: [String: ICCameraFile]] = [:]
     @ObservationIgnored private var thumbnailWaiters: [ObjectIdentifier: [(CGImage?) -> Void]] = [:]
 
@@ -63,11 +71,12 @@ final class PhoneCameras: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
     private func refresh() {
         cameras = devices.map { Camera(id: $0.key, name: $0.value.name ?? "Camera", locationID: Int($0.value.usbLocationID)) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        onCatalogChange?()
     }
 
     // MARK: Listing and fetching
 
-    /// Every video on the camera.
+    /// Videos followed by still images from the complete device catalog.
     func clips(on cameraID: String) async throws -> [Clip] {
         guard let device = devices[cameraID] else { throw ImportError.notConnected(name(of: cameraID)) }
         try await open(device, name: device.name ?? "The camera")
@@ -75,7 +84,15 @@ final class PhoneCameras: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
         // case one of the two leaves files out.
         var all: [ICCameraFile] = (device.mediaFiles ?? []).compactMap { $0 as? ICCameraFile }
         // The same file can come back from both, as two different objects: one entry per name and size.
-        func key(_ file: ICCameraFile) -> String { (file.name ?? "").lowercased() + "|" + String(file.fileSize) }
+        func key(_ file: ICCameraFile) -> String {
+            var components = [file.name ?? ""]
+            var folder = file.parentFolder
+            while let parent = folder {
+                if let name = parent.name, !name.isEmpty { components.append(name) }
+                folder = parent.parentFolder
+            }
+            return components.reversed().joined(separator: "/")
+        }
         var seen: Set<String> = []
         all = all.filter { seen.insert(key($0)).inserted }
         func walk(_ items: [ICCameraItem]?) {
@@ -88,51 +105,35 @@ final class PhoneCameras: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
             }
         }
         walk(device.contents)
-        let videos = all.filter(Self.isVideo)
-        if videos.isEmpty {
-            // Say exactly what the device gave, so a file that should count as a video can be told apart.
-            let sample = all.prefix(6).map { "\($0.name ?? "?") (\($0.uti ?? "no type"))" }.joined(separator: ", ")
-            throw ImportError.failed("\(device.name ?? "The device") listed \(all.count) file\(all.count == 1 ? "" : "s") and no videos"
-                                     + (sample.isEmpty ? "." : ": " + sample + (all.count > 6 ? ", …" : "") + ".")
-                                     + " Only videos in its Photos library are visible over the cable.")
+        let videos = all.filter { Self.isVideo($0) && !FormatIdentity.isAudio($0.name ?? "") }
+        let images = all.filter { FormatIdentity.isImage($0.name ?? "") }
+        let audio = all.filter { FormatIdentity.isAudio($0.name ?? "") }
+        let media = videos + images + audio
+        let byName = Dictionary(grouping: media, by: { $0.name?.lowercased() ?? "" })
+        var listed: [String: ICCameraFile] = [:]
+        let clips = media.compactMap { file -> Clip? in
+            guard let name = file.name, !name.isEmpty else { return nil }
+            let path = byName[name.lowercased(), default: []].count > 1 ? key(file) : name
+            guard path.split(separator: "/", omittingEmptySubsequences: false)
+                .allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
+            listed[path] = file
+            return Clip(name: path, size: Int64(file.fileSize), date: file.creationDate)
         }
-        var byName: [String: ICCameraFile] = [:]
-        for file in videos { byName[file.name ?? ""] = file }
-        files[cameraID] = byName
-        return videos.map { Clip(name: $0.name ?? "clip.mov", size: Int64($0.fileSize), date: $0.creationDate) }
+        files[cameraID] = listed
+        return clips
     }
 
-    /// Fetches one clip to `path`. It is written under a temporary name and takes its own only
-    /// once it has the size the camera gave; a fetch that fails is tried twice more.
-    func fetch(cameraID: String, clip name: String, to path: String,
-               progress: @escaping @Sendable (Double) -> Void) async throws {
-        guard devices[cameraID] != nil, let file = files[cameraID]?[name] else {
+    /// The media module writes and verifies each chunk before publishing a finished movie.
+    func fetch(cameraID: String, clip name: String, size: Int64, to path: String,
+               privateBatch: Bool = false,
+               progress: @escaping @Sendable (Int64) async -> Void) async throws -> String {
+        guard let device = devices[cameraID], let file = files[cameraID]?[name] else {
             throw ImportError.notConnected(self.name(of: cameraID))
         }
-        let folder = (path as NSString).deletingLastPathComponent
-        let partialName = (path as NSString).lastPathComponent + ".partial"
-        let partial = folder + "/" + partialName
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        var lastError: Error?
-        for attempt in 0..<3 {
-            try Task.checkCancellation()
-            if attempt > 0 { try await Task.sleep(nanoseconds: UInt64(attempt) * 2_000_000_000) }
-            try? FileManager.default.removeItem(atPath: partial)
-            do {
-                try await download(file, as: partialName, into: folder, progress: progress)
-                guard Self.size(of: partial) == Int64(file.fileSize) else {
-                    throw ImportError.failed("\(name) arrived incomplete from \(self.name(of: cameraID)).")
-                }
-                if FileManager.default.fileExists(atPath: path) { try FileManager.default.removeItem(atPath: path) }
-                try FileManager.default.moveItem(atPath: partial, toPath: path)
-                return
-            } catch {
-                lastError = error
-                if devices[cameraID] == nil { break }
-            }
-        }
-        try? FileManager.default.removeItem(atPath: partial)
-        throw lastError ?? ImportError.failed("\(name) could not be fetched.")
+        guard file.fileSize == size else { throw ImportError.failed("The camera file size changed. Scan the device again.") }
+        return try await VerifiedCameraCopy.copy(to: path, size: size, privateBatch: privateBatch, read: { offset, length in
+            try await self.read(file, from: device, id: cameraID, offset: offset, length: length)
+        }, progress: progress)
     }
 
     /// The thumbnail the device keeps for a clip listed by the last scan, asked for if it has not come yet.
@@ -160,10 +161,12 @@ final class PhoneCameras: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
 
     private func open(_ device: ICCameraDevice, name: String) async throws {
         let id = Self.key(device)
-        if ready.contains(id) { return }
-        // The locked flag is not checked here: it can be left over from before the phone was
-        // unlocked or trusted. The session is always asked for, and a phone that really is locked
-        // is waited for until it is unlocked, or until the time below runs out.
+        guard !mediaIsRestricted(device) else { throw ImportError.locked(name) }
+        if device.hasOpenSession,
+           ready.contains(id) || device.contentCatalogPercentCompleted >= 100 {
+            ready.insert(id)
+            return
+        }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             var answered = false
             let answer: (Result<Void, Error>) -> Void = { result in
@@ -171,35 +174,34 @@ final class PhoneCameras: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
                 answered = true
                 continuation.resume(with: result)
             }
+            let needsSession = whenReady[id] == nil
             whenReady[id, default: []].append(answer)
-            device.delegate = self
-            device.requestOpenSession()
-            // A phone that is locked or was never trusted says nothing at all.
+            if needsSession {
+                if !device.hasOpenSession { device.requestOpenSession() }
+            }
+            // Distinguish a real access restriction from a catalog that never finished.
             DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self] in
-                let locked = self?.locked.contains(id) ?? false
-                answer(.failure(locked ? ImportError.locked(name) : ImportError.noAnswer(name)))
+                guard !answered, let self, self.devices[id] === device else { return }
+                if !self.mediaIsRestricted(device) && device.hasOpenSession && device.contentCatalogPercentCompleted >= 100 {
+                    self.finishOpening(device, .success(()))
+                } else {
+                    self.finishOpening(device, .failure(self.mediaIsRestricted(device) ? ImportError.locked(name) : ImportError.noAnswer(name)))
+                }
             }
         }
     }
 
-    private func download(_ file: ICCameraFile, as fileName: String, into folder: String,
-                          progress: @escaping @Sendable (Double) -> Void) async throws {
-        var observation: NSKeyValueObservation?
-        defer { observation?.invalidate() }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let options: [ICDownloadOption: Any] = [
-                .downloadsDirectoryURL: URL(fileURLWithPath: folder, isDirectory: true),
-                .saveAsFilename: fileName,
-                .overwrite: true,
-            ]
-            let request: Progress? = file.requestDownload(options: options) { _, error in
-                if let error {
-                    continuation.resume(throwing: ImportError.failed("\(file.name ?? "A clip") could not be fetched: \(error.localizedDescription)"))
-                } else {
-                    continuation.resume()
-                }
-            }
-            observation = request?.observe(\.fractionCompleted) { request, _ in progress(request.fractionCompleted) }
+    @ObservationIgnored private var readGates: [String: CameraReadGate] = [:]
+
+    private func read(_ file: ICCameraFile, from device: ICCameraDevice, id: String,
+                      offset: Int64, length: Int) async throws -> Data {
+        guard devices[id] === device else { throw ImportError.notConnected(device.name ?? "Camera") }
+        guard !mediaIsRestricted(device) else { throw ImportError.locked(device.name ?? "Camera") }
+        let gate: CameraReadGate
+        if let open = readGates[id] { gate = open }
+        else { gate = CameraReadGate(); readGates[id] = gate }
+        return try await gate.read(at: offset) { reply in
+            file.requestReadData(atOffset: offset, length: Int64(length), completion: reply)
         }
     }
 
@@ -207,10 +209,6 @@ final class PhoneCameras: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
         if let uti = file.uti, let type = UTType(uti), type.conforms(to: .movie) || type.conforms(to: .video) { return true }
         let ext = ((file.name ?? "") as NSString).pathExtension.lowercased()
         return ["mov", "mp4", "m4v", "mxf", "braw"].contains(ext)
-    }
-
-    private static func size(of path: String) -> Int64 {
-        ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.int64Value ?? -1
     }
 
     private func finishOpening(_ device: ICDevice, _ result: Result<Void, Error>) {
@@ -238,20 +236,33 @@ final class PhoneCameras: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
     nonisolated func deviceBrowser(_ browser: ICDeviceBrowser, didAdd device: ICDevice, moreComing: Bool) {
         onMain {
             guard let camera = device as? ICCameraDevice else { return }
-            self.devices[Self.key(device)] = camera
+            let id = Self.key(device)
+            if let previous = self.devices[id], previous !== camera {
+                self.disconnected(previous)
+            }
+            self.devices[id] = camera
+            // The phone can unlock between discovery and the first Scan.
+            camera.delegate = self
             self.refresh()
         }
     }
 
     nonisolated func deviceBrowser(_ browser: ICDeviceBrowser, didRemove device: ICDevice, moreGoing: Bool) {
         onMain {
-            let id = Self.key(device)
-            self.devices[id] = nil
-            self.files[id] = nil
-            self.ready.remove(id)
-            self.finishOpening(device, .failure(ImportError.notConnected(device.name ?? "The camera")))
+            guard self.devices[Self.key(device)] === device else { return }
+            self.disconnected(device)
             self.refresh()
         }
+    }
+
+    private func disconnected(_ device: ICDevice) {
+        let id = Self.key(device)
+        readGates.removeValue(forKey: id)?.close(ImportError.notConnected(device.name ?? "Camera"))
+        devices[id] = nil
+        reportedRestriction[id] = nil
+        files[id] = nil
+        ready.remove(id)
+        finishOpening(device, .failure(ImportError.notConnected(device.name ?? "The camera")))
     }
 
     // MARK: ICDeviceDelegate
@@ -259,42 +270,68 @@ final class PhoneCameras: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
     nonisolated func didRemove(_ device: ICDevice) {}
 
     nonisolated func device(_ device: ICDevice, didOpenSessionWithError error: Error?) {
-        guard let error else { return }
-        let message = "\(device.name ?? "The camera") could not be opened: \(error.localizedDescription)"
-        onMain { self.finishOpening(device, .failure(ImportError.failed(message))) }
+        onMain {
+            let id = Self.key(device)
+            guard let camera = self.devices[id], camera === device else { return }
+            let name = camera.name ?? "The camera"
+            if self.mediaIsRestricted(camera) {
+                self.finishOpening(camera, .failure(ImportError.locked(name)))
+            } else if let error {
+                self.finishOpening(camera, .failure(ImportError.failed("\(name) could not be opened: \(error.localizedDescription)")))
+            } else if camera.hasOpenSession && camera.contentCatalogPercentCompleted >= 100 {
+                self.finishOpening(camera, .success(()))
+            }
+        }
     }
 
     nonisolated func device(_ device: ICDevice, didCloseSessionWithError error: Error?) {
-        onMain { self.ready.remove(Self.key(device)) }
+        onMain {
+            let id = Self.key(device)
+            if self.devices[id] === device {
+                self.ready.remove(id)
+                self.readGates.removeValue(forKey: id)?.close(ImportError.failed("The camera session closed. The partial is saved."))
+            }
+        }
     }
 
     // MARK: ICCameraDeviceDelegate
 
     nonisolated func deviceDidBecomeReady(withCompleteContentCatalog device: ICCameraDevice) {
         onMain {
-            guard !self.locked.contains(Self.key(device)) else { return }
+            guard self.devices[Self.key(device)] === device, !self.mediaIsRestricted(device) else { return }
+            let wasWaiting = self.whenReady[Self.key(device)] != nil
             self.finishOpening(device, .success(()))
+            if !wasWaiting { self.onCatalogChange?() }
         }
     }
 
-    /// The phone locked, or was locked when the session opened. Not a failure: the scan keeps
-    /// waiting, and its clips are listed once it is unlocked.
+    /// End an in-flight catalog request promptly and show the current access state.
     nonisolated func cameraDeviceDidEnableAccessRestriction(_ device: ICDevice) {
         onMain {
             let id = Self.key(device)
-            self.locked.insert(id)
+            guard let camera = self.devices[id], camera === device else { return }
+            self.reportedRestriction[id] = true
+            let wasWaiting = self.whenReady[id] != nil
             self.ready.remove(id)
+            self.files[id] = nil
+            self.finishOpening(device, .failure(ImportError.locked(camera.name ?? "The camera")))
+            if !wasWaiting { self.onCatalogChange?() }
         }
     }
 
-    /// Unlocked: what was listed while it was locked is incomplete, so the session is opened afresh.
+    /// Continue the same scan when the operating system grants access to the phone.
     nonisolated func cameraDeviceDidRemoveAccessRestriction(_ device: ICDevice) {
         onMain {
             let id = Self.key(device)
-            self.locked.remove(id)
-            self.ready.remove(id)
-            if self.whenReady[id] != nil, let camera = device as? ICCameraDevice {
-                camera.requestCloseSession()
+            guard let camera = self.devices[id], camera === device else { return }
+            self.reportedRestriction[id] = false
+            if camera.hasOpenSession, camera.contentCatalogPercentCompleted >= 100 {
+                let wasWaiting = self.whenReady[id] != nil
+                self.finishOpening(device, .success(()))
+                if !wasWaiting { self.onCatalogChange?() }
+            } else if self.whenReady[id] == nil {
+                self.onCatalogChange?()
+            } else if !camera.hasOpenSession {
                 camera.requestOpenSession()
             }
         }
@@ -309,8 +346,19 @@ final class PhoneCameras: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDeleg
         }
     }
 
-    nonisolated func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) {}
-    nonisolated func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) {}
+    nonisolated func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) {
+        catalogChanged(on: camera)
+    }
+
+    nonisolated func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) {
+        catalogChanged(on: camera)
+    }
+
+    nonisolated private func catalogChanged(on camera: ICCameraDevice) {
+        onMain {
+            if self.devices[Self.key(camera)] === camera, self.ready.contains(Self.key(camera)) { self.onCatalogChange?() }
+        }
+    }
     nonisolated func cameraDevice(_ camera: ICCameraDevice, didReceiveMetadata metadata: [AnyHashable: Any]?, for item: ICCameraItem, error: Error?) {}
     nonisolated func cameraDevice(_ camera: ICCameraDevice, didRenameItems items: [ICCameraItem]) {}
     nonisolated func cameraDeviceDidChangeCapability(_ camera: ICCameraDevice) {}

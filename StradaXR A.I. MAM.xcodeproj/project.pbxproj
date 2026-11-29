@@ -1,0 +1,1086 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		06C3EADCE9B779028F4EA8BC /* LabelRulesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D87C308145A244951C41E1E9 /* LabelRulesView.swift */; };
+		0ED806B77D32258DE05FF349 /* CastBinWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C05C0EDB4B5F7E634D310D2 /* CastBinWeb.swift */; };
+		12FE2628258DF63C2435078C /* Camera C - Lighting test.jpg in Resources */ = {isa = PBXBuildFile; fileRef = E430EA05975954AC9C46DF42 /* Camera C - Lighting test.jpg */; };
+		1F4B80138ECF17BD96A1557C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F78574178A8D4FB4BF309650 /* PrivacyInfo.xcprivacy */; };
+		201691BE3EC172A2CE4BE4FE /* ReviewAppUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 867CDC1E6AE6D9615F93E853 /* ReviewAppUITests.swift */; };
+		229E970A4874BE52EA50F5CE /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C70C5249532B45DB759F29 /* AppModel.swift */; };
+		28FD0982432790D7791EE19B /* CutsEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9F476AD81998435028E6F4F /* CutsEditor.swift */; };
+		2CA761EBB1A8203CF4655C6B /* StradaIngestApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DA5C22F8389D854671B7587 /* StradaIngestApp.swift */; };
+		2FCC09A6739219537095DC72 /* StradaMAMRemote in Frameworks */ = {isa = PBXBuildFile; productRef = 6C5DF674BE04A3AF53AA51F2 /* StradaMAMRemote */; };
+		324E857346EFB5D3157F882E /* StradaMAMCore in Frameworks */ = {isa = PBXBuildFile; productRef = CA9129A3CC52B50B688E1D69 /* StradaMAMCore */; };
+		334B45037955B36BC13E60FD /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = CB909B022EC99E094D8F6AD1 /* AppIcon.icns */; };
+		37CCF8D3B596146A99F3693E /* sam-catalog-recovery.py in Resources */ = {isa = PBXBuildFile; fileRef = BEC65B5DA1E5A477E6D1D20F /* sam-catalog-recovery.py */; };
+		46E20A495406274C990D7471 /* PlaybackSupportWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6020B59E56580DC1DD7B1BEB /* PlaybackSupportWeb.swift */; };
+		4B4A88D4A081389E5B9107F9 /* WorkspaceStyles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A357ED0C112141433D15C0A7 /* WorkspaceStyles.swift */; };
+		4C553C8C969883CEEBAE5F0E /* Camera A - Colour bars.jpg in Resources */ = {isa = PBXBuildFile; fileRef = AE4E8A3AAB61AFA25B06B647 /* Camera A - Colour bars.jpg */; };
+		4DC2713A4C3F2F6F8A0AF2F8 /* StradaMAMApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AFAA4205D3A2F09867DEEFD /* StradaMAMApp.swift */; };
+		543BA072B6CCBF87C82C891A /* SAMReviewApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B00BC62C1A05BA5EF7AE2C1 /* SAMReviewApp.swift */; };
+		55534E61BC695C21E7E2C69C /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = EA0122DE62F3E60FA6174AE0 /* AppIcon.icns */; };
+		640E979FE413571E6AF2AD83 /* PhoneCameras.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76DDFE5BFC96260824EF2288 /* PhoneCameras.swift */; };
+		669B3CA657ED8AFC84A2CEEC /* ClipReviewWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8B0194AAB70C74A1C35C7C9 /* ClipReviewWeb.swift */; };
+		68559A26774427C8F9EA358B /* StradaMAMAI in Frameworks */ = {isa = PBXBuildFile; productRef = 9531B186B8FCBFE5C84AF4C5 /* StradaMAMAI */; };
+		6A8F1EEE240870AEC3C72116 /* IngestRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50741ADED3A6F75CA5A16FE8 /* IngestRows.swift */; };
+		6C5BD17053C4B18257217D04 /* ProjectWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 254BAE537400933F104134A1 /* ProjectWeb.swift */; };
+		6CD029E2719BB4607AE20ED1 /* RemoteSharingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01BB7AFDCE781B8A9FDA9B94 /* RemoteSharingView.swift */; };
+		71FF633A34180EA9213B1982 /* Camera A - Colour bars.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 7D0B3F918F44B1A0468ED24D /* Camera A - Colour bars.mp4 */; };
+		735EF10B4FE092F2C3EBD6C6 /* AppUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56BC12FE229FA5BC5BAABE59 /* AppUpdates.swift */; };
+		799FDAF6D8E9D21D9FD11E0F /* IngestModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EE9538341157DCC4948D0A9 /* IngestModel.swift */; };
+		7F5C4C9FE5FFCA29B9D71468 /* StudioWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C923B0EE50BB02E666B5181 /* StudioWebView.swift */; };
+		801932E0BC5EAA76C58529C7 /* SampleProjectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 624429572BC6A02AF3915F2F /* SampleProjectView.swift */; };
+		81FD08A5E229888896EBAFC4 /* Camera B - Motion test.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 9A995B186F63C898F2FB81BA /* Camera B - Motion test.mp4 */; };
+		89AA4FA36880CB18C90DE0D3 /* SAMClientApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A9645BE1B7F193A7043858A /* SAMClientApp.swift */; };
+		8C7B1AF2293625325074FCCB /* PersonPortrait.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB97DD3B871D4105A029131D /* PersonPortrait.swift */; };
+		8CBD1425839F0DB2D9C15C28 /* WatchFoldersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B21A6878D1DC53B3A7ECA23F /* WatchFoldersView.swift */; };
+		8CD00E9255202967A231FB16 /* ProjectIngestView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E414FFFC834B4AA90FB9B5A0 /* ProjectIngestView.swift */; };
+		8F8A9B8E4A7A0019B0880EA0 /* RecallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B55EE84157D771880C4F4E /* RecallView.swift */; };
+		959D0F5504F5B23C341AF0A5 /* AccountSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C3F0A34A5D9DFC3BED6D5F3 /* AccountSettingsView.swift */; };
+		96A30B0FE3DEC8AB3931D60C /* IngestView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25398979FBA88B8BBDF81810 /* IngestView.swift */; };
+		9904D57B41B87683F46F412C /* LinkSpeedProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85BA88E22DC541271F2D34BA /* LinkSpeedProbe.swift */; };
+		9E6390E9020CB239A008FC96 /* SequenceEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C6605723FD8CF8484517E49 /* SequenceEditorView.swift */; };
+		A0F413C908AD63D02C79A962 /* FaceReviewWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDF98322554A920DB9526FDC /* FaceReviewWeb.swift */; };
+		A137ABED32BD1C616B16E05E /* RemoteSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58D1EFB2F886F90B40C62A60 /* RemoteSharing.swift */; };
+		A52FE18EA6B9F348BF3B59D1 /* PlayerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB8864308E264A307BD707E8 /* PlayerController.swift */; };
+		A7DB6EE841AB74FD423B1680 /* SampleProject.js in Resources */ = {isa = PBXBuildFile; fileRef = 2FF3B8158308187AF1541AF8 /* SampleProject.js */; };
+		B38360CAB00E33A22DB0532C /* StudioWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C923B0EE50BB02E666B5181 /* StudioWebView.swift */; };
+		B4173B742397F05C50EE8D96 /* WebApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C92205F3553E4A132ABF4A86 /* WebApp.swift */; };
+		B6A2CD755E2889F9DB75E33C /* ClipDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09032FF205948F115ED16B4E /* ClipDetailView.swift */; };
+		B74E3F0A0D91A901E7EA4092 /* Thumbnails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25E979702647A8C40DEC925D /* Thumbnails.swift */; };
+		B7D546B0BEE41F8C559CE434 /* AudioMeterWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6C276E0F67B52733C09DC5A /* AudioMeterWeb.swift */; };
+		C0CFC4DFF7C274BAB3EF62C8 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = E64ABDBE5B7EB46DC13B107F /* AppIcon.icns */; };
+		C413ED952F4789A9D6B48F55 /* Camera B - Motion test.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 80C06E001307CD5AD66303CE /* Camera B - Motion test.jpg */; };
+		C695A68E29643C80C15E8747 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF58ED5C0A3DB2016A568E65 /* ContentView.swift */; };
+		C8018C73ACB1C0C2C9BE0B91 /* FaceDetectionWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03F68473C252194FACC18771 /* FaceDetectionWeb.swift */; };
+		C8C6DC5605659F14397ADDDB /* IngestRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50741ADED3A6F75CA5A16FE8 /* IngestRows.swift */; };
+		CD775CD977B8545DC2A2B3C4 /* StradaMAMMedia in Frameworks */ = {isa = PBXBuildFile; productRef = 82C991871C3E5AD3C2DE5A48 /* StradaMAMMedia */; };
+		CF443C43F75AA7BB7FE3B6B9 /* StradaMAMCore in Frameworks */ = {isa = PBXBuildFile; productRef = B0678C93E6E0FE4F86DD11A6 /* StradaMAMCore */; };
+		CFD8CB7EC0CED965A09BCE72 /* AppUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56BC12FE229FA5BC5BAABE59 /* AppUpdates.swift */; };
+		D3673AE2DDEA780F59F784CF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 32559FE498F97E2790AE3A02 /* Assets.xcassets */; };
+		D6A6BE795EE94532352ACFE5 /* AppUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56BC12FE229FA5BC5BAABE59 /* AppUpdates.swift */; };
+		D6BFF43CA442A59FF29F50DB /* StudioWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C923B0EE50BB02E666B5181 /* StudioWebView.swift */; };
+		D6F6A6A99877F7F9E09C2071 /* StradaMAMMedia in Frameworks */ = {isa = PBXBuildFile; productRef = A0FA4CE09D2AC0AA33F7868D /* StradaMAMMedia */; };
+		D7C90CD44A217033AA96EBB6 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F0D4F67CFA649A101E2447 /* Keychain.swift */; };
+		DA33B9311EA2F81A38B6693C /* ProjectDialogueWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 309E0C4AAE0EF59689CD68AA /* ProjectDialogueWeb.swift */; };
+		DE980120F1FBCACBB7B4A965 /* Camera C - Lighting test.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = B8AE8951A960D1AAF7605A6A /* Camera C - Lighting test.mp4 */; };
+		E52CEFD6A09E22B1B5A7492F /* AccountWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B4AD3CE6BBF14B3BB910C61 /* AccountWeb.swift */; };
+		E8ED82E0526A839ECF91E5D4 /* InspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DDD255EBC18DF957D927F3C /* InspectorView.swift */; };
+		FBEBA70DC0B407F53EF05A60 /* ContinuousIngest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65DD98E7B5B98287F5736C45 /* ContinuousIngest.swift */; };
+		FCB1891D02A9609D314A8441 /* StudioDesktopView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D0E64268F7DF5D32D83C2DD /* StudioDesktopView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		4E33E1B4267D30A8AFEC75ED /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0329EA4FACF0FEE29924D63D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = ACA5D03719EBF98F1D13FEE2;
+			remoteInfo = "S.A.M. Review";
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		01BB7AFDCE781B8A9FDA9B94 /* RemoteSharingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSharingView.swift; sourceTree = "<group>"; };
+		03F68473C252194FACC18771 /* FaceDetectionWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceDetectionWeb.swift; sourceTree = "<group>"; };
+		09032FF205948F115ED16B4E /* ClipDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipDetailView.swift; sourceTree = "<group>"; };
+		0C3F0A34A5D9DFC3BED6D5F3 /* AccountSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSettingsView.swift; sourceTree = "<group>"; };
+		0C6605723FD8CF8484517E49 /* SequenceEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SequenceEditorView.swift; sourceTree = "<group>"; };
+		0D841A21C4D31B1CE9324105 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		0DA5C22F8389D854671B7587 /* StradaIngestApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StradaIngestApp.swift; sourceTree = "<group>"; };
+		16616556D9167969333F2C6D /* StradaXR A.I. MAM.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "StradaXR A.I. MAM.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		1AFAA4205D3A2F09867DEEFD /* StradaMAMApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StradaMAMApp.swift; sourceTree = "<group>"; };
+		25398979FBA88B8BBDF81810 /* IngestView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IngestView.swift; sourceTree = "<group>"; };
+		254BAE537400933F104134A1 /* ProjectWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectWeb.swift; sourceTree = "<group>"; };
+		25E979702647A8C40DEC925D /* Thumbnails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Thumbnails.swift; sourceTree = "<group>"; };
+		2EE9538341157DCC4948D0A9 /* IngestModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IngestModel.swift; sourceTree = "<group>"; };
+		2FF3B8158308187AF1541AF8 /* SampleProject.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = SampleProject.js; sourceTree = "<group>"; };
+		309E0C4AAE0EF59689CD68AA /* ProjectDialogueWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDialogueWeb.swift; sourceTree = "<group>"; };
+		32559FE498F97E2790AE3A02 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		48546F744EF2D8E4DB09011D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		4A9645BE1B7F193A7043858A /* SAMClientApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SAMClientApp.swift; sourceTree = "<group>"; };
+		50741ADED3A6F75CA5A16FE8 /* IngestRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IngestRows.swift; sourceTree = "<group>"; };
+		56BC12FE229FA5BC5BAABE59 /* AppUpdates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdates.swift; sourceTree = "<group>"; };
+		58D1EFB2F886F90B40C62A60 /* RemoteSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSharing.swift; sourceTree = "<group>"; };
+		5C05C0EDB4B5F7E634D310D2 /* CastBinWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CastBinWeb.swift; sourceTree = "<group>"; };
+		5C923B0EE50BB02E666B5181 /* StudioWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioWebView.swift; sourceTree = "<group>"; };
+		5D0E64268F7DF5D32D83C2DD /* StudioDesktopView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioDesktopView.swift; sourceTree = "<group>"; };
+		6020B59E56580DC1DD7B1BEB /* PlaybackSupportWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackSupportWeb.swift; sourceTree = "<group>"; };
+		624429572BC6A02AF3915F2F /* SampleProjectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleProjectView.swift; sourceTree = "<group>"; };
+		65DD98E7B5B98287F5736C45 /* ContinuousIngest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContinuousIngest.swift; sourceTree = "<group>"; };
+		6DDD255EBC18DF957D927F3C /* InspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorView.swift; sourceTree = "<group>"; };
+		700ED551930D766262401852 /* S.A.M. Review.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "S.A.M. Review.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		76DDFE5BFC96260824EF2288 /* PhoneCameras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneCameras.swift; sourceTree = "<group>"; };
+		7A5C99EC978BDE6BFBDB772F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		7B00BC62C1A05BA5EF7AE2C1 /* SAMReviewApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SAMReviewApp.swift; sourceTree = "<group>"; };
+		7B4AD3CE6BBF14B3BB910C61 /* AccountWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountWeb.swift; sourceTree = "<group>"; };
+		7BF549C4CAE4B8D5B7A04768 /* S.A.M. Client.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "S.A.M. Client.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		7D0B3F918F44B1A0468ED24D /* Camera A - Colour bars.mp4 */ = {isa = PBXFileReference; path = "Camera A - Colour bars.mp4"; sourceTree = "<group>"; };
+		80C06E001307CD5AD66303CE /* Camera B - Motion test.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = "Camera B - Motion test.jpg"; sourceTree = "<group>"; };
+		85BA88E22DC541271F2D34BA /* LinkSpeedProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkSpeedProbe.swift; sourceTree = "<group>"; };
+		867CDC1E6AE6D9615F93E853 /* ReviewAppUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewAppUITests.swift; sourceTree = "<group>"; };
+		98EE3F08A760E9F53929B636 /* ReelMAM */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ReelMAM; path = .; sourceTree = SOURCE_ROOT; };
+		9A995B186F63C898F2FB81BA /* Camera B - Motion test.mp4 */ = {isa = PBXFileReference; path = "Camera B - Motion test.mp4"; sourceTree = "<group>"; };
+		A0B55EE84157D771880C4F4E /* RecallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecallView.swift; sourceTree = "<group>"; };
+		A2052D1F25BBA247345C8B0A /* S.A.M. Review UI Tests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = "S.A.M. Review UI Tests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		A291C574DBEBF82877D533EB /* StradaXR Ingest.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "StradaXR Ingest.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		A357ED0C112141433D15C0A7 /* WorkspaceStyles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceStyles.swift; sourceTree = "<group>"; };
+		A7C70C5249532B45DB759F29 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		A9F476AD81998435028E6F4F /* CutsEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CutsEditor.swift; sourceTree = "<group>"; };
+		AE4E8A3AAB61AFA25B06B647 /* Camera A - Colour bars.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = "Camera A - Colour bars.jpg"; sourceTree = "<group>"; };
+		B21A6878D1DC53B3A7ECA23F /* WatchFoldersView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchFoldersView.swift; sourceTree = "<group>"; };
+		B8AE8951A960D1AAF7605A6A /* Camera C - Lighting test.mp4 */ = {isa = PBXFileReference; path = "Camera C - Lighting test.mp4"; sourceTree = "<group>"; };
+		BB8864308E264A307BD707E8 /* PlayerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerController.swift; sourceTree = "<group>"; };
+		BEC65B5DA1E5A477E6D1D20F /* sam-catalog-recovery.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = "sam-catalog-recovery.py"; sourceTree = "<group>"; };
+		C6C276E0F67B52733C09DC5A /* AudioMeterWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioMeterWeb.swift; sourceTree = "<group>"; };
+		C8B0194AAB70C74A1C35C7C9 /* ClipReviewWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipReviewWeb.swift; sourceTree = "<group>"; };
+		C92205F3553E4A132ABF4A86 /* WebApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebApp.swift; sourceTree = "<group>"; };
+		CB909B022EC99E094D8F6AD1 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
+		D87C308145A244951C41E1E9 /* LabelRulesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabelRulesView.swift; sourceTree = "<group>"; };
+		DB97DD3B871D4105A029131D /* PersonPortrait.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonPortrait.swift; sourceTree = "<group>"; };
+		E414FFFC834B4AA90FB9B5A0 /* ProjectIngestView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectIngestView.swift; sourceTree = "<group>"; };
+		E430EA05975954AC9C46DF42 /* Camera C - Lighting test.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = "Camera C - Lighting test.jpg"; sourceTree = "<group>"; };
+		E64ABDBE5B7EB46DC13B107F /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
+		EA0122DE62F3E60FA6174AE0 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
+		EDF98322554A920DB9526FDC /* FaceReviewWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceReviewWeb.swift; sourceTree = "<group>"; };
+		F3F0D4F67CFA649A101E2447 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
+		F78574178A8D4FB4BF309650 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		FF58ED5C0A3DB2016A568E65 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		3ECBA407B1B9F3733A551A2E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CF443C43F75AA7BB7FE3B6B9 /* StradaMAMCore in Frameworks */,
+				D6F6A6A99877F7F9E09C2071 /* StradaMAMMedia in Frameworks */,
+				68559A26774427C8F9EA358B /* StradaMAMAI in Frameworks */,
+				2FCC09A6739219537095DC72 /* StradaMAMRemote in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B0DD5164BCD51E5979937F52 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				324E857346EFB5D3157F882E /* StradaMAMCore in Frameworks */,
+				CD775CD977B8545DC2A2B3C4 /* StradaMAMMedia in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		048B86D263475D6E055ECD69 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				7BF549C4CAE4B8D5B7A04768 /* S.A.M. Client.app */,
+				A2052D1F25BBA247345C8B0A /* S.A.M. Review UI Tests.xctest */,
+				700ED551930D766262401852 /* S.A.M. Review.app */,
+				16616556D9167969333F2C6D /* StradaXR A.I. MAM.app */,
+				A291C574DBEBF82877D533EB /* StradaXR Ingest.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		0A322115A15DADF69013A1F3 /* AppShared */ = {
+			isa = PBXGroup;
+			children = (
+				56BC12FE229FA5BC5BAABE59 /* AppUpdates.swift */,
+				50741ADED3A6F75CA5A16FE8 /* IngestRows.swift */,
+				5C923B0EE50BB02E666B5181 /* StudioWebView.swift */,
+			);
+			path = AppShared;
+			sourceTree = "<group>";
+		};
+		31F206B221B690552FEC7CA2 /* scripts */ = {
+			isa = PBXGroup;
+			children = (
+				BEC65B5DA1E5A477E6D1D20F /* sam-catalog-recovery.py */,
+			);
+			path = scripts;
+			sourceTree = "<group>";
+		};
+		40BE553250EE9CEA1B403819 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				0C3F0A34A5D9DFC3BED6D5F3 /* AccountSettingsView.swift */,
+				EA0122DE62F3E60FA6174AE0 /* AppIcon.icns */,
+				A7C70C5249532B45DB759F29 /* AppModel.swift */,
+				65DD98E7B5B98287F5736C45 /* ContinuousIngest.swift */,
+				A9F476AD81998435028E6F4F /* CutsEditor.swift */,
+				48546F744EF2D8E4DB09011D /* Info.plist */,
+				F3F0D4F67CFA649A101E2447 /* Keychain.swift */,
+				BB8864308E264A307BD707E8 /* PlayerController.swift */,
+				58D1EFB2F886F90B40C62A60 /* RemoteSharing.swift */,
+				1AFAA4205D3A2F09867DEEFD /* StradaMAMApp.swift */,
+				5D0E64268F7DF5D32D83C2DD /* StudioDesktopView.swift */,
+				42998F88397283B60EE0CCEA /* Views */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		42998F88397283B60EE0CCEA /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				09032FF205948F115ED16B4E /* ClipDetailView.swift */,
+				FF58ED5C0A3DB2016A568E65 /* ContentView.swift */,
+				6DDD255EBC18DF957D927F3C /* InspectorView.swift */,
+				D87C308145A244951C41E1E9 /* LabelRulesView.swift */,
+				DB97DD3B871D4105A029131D /* PersonPortrait.swift */,
+				A0B55EE84157D771880C4F4E /* RecallView.swift */,
+				01BB7AFDCE781B8A9FDA9B94 /* RemoteSharingView.swift */,
+				0C6605723FD8CF8484517E49 /* SequenceEditorView.swift */,
+				B21A6878D1DC53B3A7ECA23F /* WatchFoldersView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		471C197B123C30EFC846DCA3 /* ReviewAppUITests */ = {
+			isa = PBXGroup;
+			children = (
+				867CDC1E6AE6D9615F93E853 /* ReviewAppUITests.swift */,
+			);
+			path = ReviewAppUITests;
+			sourceTree = "<group>";
+		};
+		50F2B24D457D8AA8187B982B /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				F4B09EF561D5A70D0A84FC72 /* StradaMAMRemote */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		6814276C76D6ED607FA396A8 = {
+			isa = PBXGroup;
+			children = (
+				40BE553250EE9CEA1B403819 /* App */,
+				0A322115A15DADF69013A1F3 /* AppShared */,
+				AD1943F80D1A11FFC71D70FD /* ClientApp */,
+				87002A3A73E40A8EC7F52A50 /* IngestApp */,
+				F8488454E7C8D117A3332079 /* Packages */,
+				E6EDEF60F98144B7C0CEC569 /* ReviewApp */,
+				31F206B221B690552FEC7CA2 /* scripts */,
+				50F2B24D457D8AA8187B982B /* Sources */,
+				81C5695B5A0F6C6BE54C6FAB /* Tests */,
+				048B86D263475D6E055ECD69 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		81C5695B5A0F6C6BE54C6FAB /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				471C197B123C30EFC846DCA3 /* ReviewAppUITests */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		87002A3A73E40A8EC7F52A50 /* IngestApp */ = {
+			isa = PBXGroup;
+			children = (
+				CB909B022EC99E094D8F6AD1 /* AppIcon.icns */,
+				7A5C99EC978BDE6BFBDB772F /* Info.plist */,
+				2EE9538341157DCC4948D0A9 /* IngestModel.swift */,
+				25398979FBA88B8BBDF81810 /* IngestView.swift */,
+				85BA88E22DC541271F2D34BA /* LinkSpeedProbe.swift */,
+				76DDFE5BFC96260824EF2288 /* PhoneCameras.swift */,
+				E414FFFC834B4AA90FB9B5A0 /* ProjectIngestView.swift */,
+				0DA5C22F8389D854671B7587 /* StradaIngestApp.swift */,
+				25E979702647A8C40DEC925D /* Thumbnails.swift */,
+			);
+			path = IngestApp;
+			sourceTree = "<group>";
+		};
+		AD1943F80D1A11FFC71D70FD /* ClientApp */ = {
+			isa = PBXGroup;
+			children = (
+				E64ABDBE5B7EB46DC13B107F /* AppIcon.icns */,
+				0D841A21C4D31B1CE9324105 /* Info.plist */,
+				4A9645BE1B7F193A7043858A /* SAMClientApp.swift */,
+			);
+			path = ClientApp;
+			sourceTree = "<group>";
+		};
+		DAC0AC95190D4E6A17B0E188 /* SampleMedia */ = {
+			isa = PBXGroup;
+			children = (
+				AE4E8A3AAB61AFA25B06B647 /* Camera A - Colour bars.jpg */,
+				7D0B3F918F44B1A0468ED24D /* Camera A - Colour bars.mp4 */,
+				80C06E001307CD5AD66303CE /* Camera B - Motion test.jpg */,
+				9A995B186F63C898F2FB81BA /* Camera B - Motion test.mp4 */,
+				E430EA05975954AC9C46DF42 /* Camera C - Lighting test.jpg */,
+				B8AE8951A960D1AAF7605A6A /* Camera C - Lighting test.mp4 */,
+			);
+			path = SampleMedia;
+			sourceTree = "<group>";
+		};
+		E6EDEF60F98144B7C0CEC569 /* ReviewApp */ = {
+			isa = PBXGroup;
+			children = (
+				32559FE498F97E2790AE3A02 /* Assets.xcassets */,
+				F78574178A8D4FB4BF309650 /* PrivacyInfo.xcprivacy */,
+				2FF3B8158308187AF1541AF8 /* SampleProject.js */,
+				624429572BC6A02AF3915F2F /* SampleProjectView.swift */,
+				7B00BC62C1A05BA5EF7AE2C1 /* SAMReviewApp.swift */,
+				DAC0AC95190D4E6A17B0E188 /* SampleMedia */,
+			);
+			path = ReviewApp;
+			sourceTree = "<group>";
+		};
+		F4B09EF561D5A70D0A84FC72 /* StradaMAMRemote */ = {
+			isa = PBXGroup;
+			children = (
+				7B4AD3CE6BBF14B3BB910C61 /* AccountWeb.swift */,
+				C6C276E0F67B52733C09DC5A /* AudioMeterWeb.swift */,
+				5C05C0EDB4B5F7E634D310D2 /* CastBinWeb.swift */,
+				C8B0194AAB70C74A1C35C7C9 /* ClipReviewWeb.swift */,
+				03F68473C252194FACC18771 /* FaceDetectionWeb.swift */,
+				EDF98322554A920DB9526FDC /* FaceReviewWeb.swift */,
+				6020B59E56580DC1DD7B1BEB /* PlaybackSupportWeb.swift */,
+				309E0C4AAE0EF59689CD68AA /* ProjectDialogueWeb.swift */,
+				254BAE537400933F104134A1 /* ProjectWeb.swift */,
+				C92205F3553E4A132ABF4A86 /* WebApp.swift */,
+				A357ED0C112141433D15C0A7 /* WorkspaceStyles.swift */,
+			);
+			path = StradaMAMRemote;
+			sourceTree = "<group>";
+		};
+		F8488454E7C8D117A3332079 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				98EE3F08A760E9F53929B636 /* ReelMAM */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		215A8C3A180C97A576EC3F5A /* StradaXR Ingest */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A5D992E9B7ACB9C7668BAA8C /* Build configuration list for PBXNativeTarget "StradaXR Ingest" */;
+			buildPhases = (
+				DAB916B644F692B1DB480003 /* Sources */,
+				722C62E898CAAA8BABCA7E8E /* Resources */,
+				B0DD5164BCD51E5979937F52 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "StradaXR Ingest";
+			packageProductDependencies = (
+				CA9129A3CC52B50B688E1D69 /* StradaMAMCore */,
+				82C991871C3E5AD3C2DE5A48 /* StradaMAMMedia */,
+			);
+			productName = "StradaXR Ingest";
+			productReference = A291C574DBEBF82877D533EB /* StradaXR Ingest.app */;
+			productType = "com.apple.product-type.application";
+		};
+		2C001BB4F36FA7F4A5564E18 /* S.A.M. Client */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A96720500C5F4E3330C4C274 /* Build configuration list for PBXNativeTarget "S.A.M. Client" */;
+			buildPhases = (
+				BC656CE4C76CF2E3E0551BF6 /* Sources */,
+				388459B9EA1757AC9FB46F23 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "S.A.M. Client";
+			packageProductDependencies = (
+			);
+			productName = "S.A.M. Client";
+			productReference = 7BF549C4CAE4B8D5B7A04768 /* S.A.M. Client.app */;
+			productType = "com.apple.product-type.application";
+		};
+		8A53B8CB5D73CE2424484862 /* S.A.M. Review UI Tests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 566CCA82DCCB535E5C883A27 /* Build configuration list for PBXNativeTarget "S.A.M. Review UI Tests" */;
+			buildPhases = (
+				13D549C50A4EA7F435FC7B10 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7A0CC8D2FFF9603A38533489 /* PBXTargetDependency */,
+			);
+			name = "S.A.M. Review UI Tests";
+			packageProductDependencies = (
+			);
+			productName = "S.A.M. Review UI Tests";
+			productReference = A2052D1F25BBA247345C8B0A /* S.A.M. Review UI Tests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		ACA5D03719EBF98F1D13FEE2 /* S.A.M. Review */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 49AE4864635E7F38BB341E02 /* Build configuration list for PBXNativeTarget "S.A.M. Review" */;
+			buildPhases = (
+				860553E21A62405769C51E79 /* Sources */,
+				40EF6526A643E4AD665A677D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "S.A.M. Review";
+			packageProductDependencies = (
+			);
+			productName = "S.A.M. Review";
+			productReference = 700ED551930D766262401852 /* S.A.M. Review.app */;
+			productType = "com.apple.product-type.application";
+		};
+		ACCCAEC2F5F7D5754A51BEE5 /* StradaXR A.I. MAM */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BCB82F9F203C2825BAAA00BD /* Build configuration list for PBXNativeTarget "StradaXR A.I. MAM" */;
+			buildPhases = (
+				5BDA907DDFC78570CE8775E9 /* Sources */,
+				DCCFE864CD3689AD9867C07A /* Resources */,
+				3ECBA407B1B9F3733A551A2E /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "StradaXR A.I. MAM";
+			packageProductDependencies = (
+				B0678C93E6E0FE4F86DD11A6 /* StradaMAMCore */,
+				A0FA4CE09D2AC0AA33F7868D /* StradaMAMMedia */,
+				9531B186B8FCBFE5C84AF4C5 /* StradaMAMAI */,
+				6C5DF674BE04A3AF53AA51F2 /* StradaMAMRemote */,
+			);
+			productName = "StradaXR A.I. MAM";
+			productReference = 16616556D9167969333F2C6D /* StradaXR A.I. MAM.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		0329EA4FACF0FEE29924D63D /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					215A8C3A180C97A576EC3F5A = {
+						ProvisioningStyle = Automatic;
+					};
+					2C001BB4F36FA7F4A5564E18 = {
+						ProvisioningStyle = Automatic;
+					};
+					8A53B8CB5D73CE2424484862 = {
+						TestTargetID = ACA5D03719EBF98F1D13FEE2;
+					};
+					ACCCAEC2F5F7D5754A51BEE5 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = D2E1BD609F0A4F297DC8A832 /* Build configuration list for PBXProject "StradaXR A.I. MAM" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 6814276C76D6ED607FA396A8;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				50A19B90624EAFB678ACF043 /* XCLocalSwiftPackageReference "." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 048B86D263475D6E055ECD69 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				ACCCAEC2F5F7D5754A51BEE5 /* StradaXR A.I. MAM */,
+				215A8C3A180C97A576EC3F5A /* StradaXR Ingest */,
+				2C001BB4F36FA7F4A5564E18 /* S.A.M. Client */,
+				ACA5D03719EBF98F1D13FEE2 /* S.A.M. Review */,
+				8A53B8CB5D73CE2424484862 /* S.A.M. Review UI Tests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		388459B9EA1757AC9FB46F23 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C0CFC4DFF7C274BAB3EF62C8 /* AppIcon.icns in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		40EF6526A643E4AD665A677D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D3673AE2DDEA780F59F784CF /* Assets.xcassets in Resources */,
+				4C553C8C969883CEEBAE5F0E /* Camera A - Colour bars.jpg in Resources */,
+				71FF633A34180EA9213B1982 /* Camera A - Colour bars.mp4 in Resources */,
+				C413ED952F4789A9D6B48F55 /* Camera B - Motion test.jpg in Resources */,
+				81FD08A5E229888896EBAFC4 /* Camera B - Motion test.mp4 in Resources */,
+				12FE2628258DF63C2435078C /* Camera C - Lighting test.jpg in Resources */,
+				DE980120F1FBCACBB7B4A965 /* Camera C - Lighting test.mp4 in Resources */,
+				1F4B80138ECF17BD96A1557C /* PrivacyInfo.xcprivacy in Resources */,
+				A7DB6EE841AB74FD423B1680 /* SampleProject.js in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		722C62E898CAAA8BABCA7E8E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				334B45037955B36BC13E60FD /* AppIcon.icns in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DCCFE864CD3689AD9867C07A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				55534E61BC695C21E7E2C69C /* AppIcon.icns in Resources */,
+				37CCF8D3B596146A99F3693E /* sam-catalog-recovery.py in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		13D549C50A4EA7F435FC7B10 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				201691BE3EC172A2CE4BE4FE /* ReviewAppUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5BDA907DDFC78570CE8775E9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				959D0F5504F5B23C341AF0A5 /* AccountSettingsView.swift in Sources */,
+				229E970A4874BE52EA50F5CE /* AppModel.swift in Sources */,
+				D6A6BE795EE94532352ACFE5 /* AppUpdates.swift in Sources */,
+				B6A2CD755E2889F9DB75E33C /* ClipDetailView.swift in Sources */,
+				C695A68E29643C80C15E8747 /* ContentView.swift in Sources */,
+				FBEBA70DC0B407F53EF05A60 /* ContinuousIngest.swift in Sources */,
+				28FD0982432790D7791EE19B /* CutsEditor.swift in Sources */,
+				C8C6DC5605659F14397ADDDB /* IngestRows.swift in Sources */,
+				E8ED82E0526A839ECF91E5D4 /* InspectorView.swift in Sources */,
+				D7C90CD44A217033AA96EBB6 /* Keychain.swift in Sources */,
+				06C3EADCE9B779028F4EA8BC /* LabelRulesView.swift in Sources */,
+				8C7B1AF2293625325074FCCB /* PersonPortrait.swift in Sources */,
+				A52FE18EA6B9F348BF3B59D1 /* PlayerController.swift in Sources */,
+				8F8A9B8E4A7A0019B0880EA0 /* RecallView.swift in Sources */,
+				A137ABED32BD1C616B16E05E /* RemoteSharing.swift in Sources */,
+				6CD029E2719BB4607AE20ED1 /* RemoteSharingView.swift in Sources */,
+				9E6390E9020CB239A008FC96 /* SequenceEditorView.swift in Sources */,
+				4DC2713A4C3F2F6F8A0AF2F8 /* StradaMAMApp.swift in Sources */,
+				FCB1891D02A9609D314A8441 /* StudioDesktopView.swift in Sources */,
+				7F5C4C9FE5FFCA29B9D71468 /* StudioWebView.swift in Sources */,
+				8CBD1425839F0DB2D9C15C28 /* WatchFoldersView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		860553E21A62405769C51E79 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E52CEFD6A09E22B1B5A7492F /* AccountWeb.swift in Sources */,
+				B7D546B0BEE41F8C559CE434 /* AudioMeterWeb.swift in Sources */,
+				0ED806B77D32258DE05FF349 /* CastBinWeb.swift in Sources */,
+				669B3CA657ED8AFC84A2CEEC /* ClipReviewWeb.swift in Sources */,
+				C8018C73ACB1C0C2C9BE0B91 /* FaceDetectionWeb.swift in Sources */,
+				A0F413C908AD63D02C79A962 /* FaceReviewWeb.swift in Sources */,
+				46E20A495406274C990D7471 /* PlaybackSupportWeb.swift in Sources */,
+				DA33B9311EA2F81A38B6693C /* ProjectDialogueWeb.swift in Sources */,
+				6C5BD17053C4B18257217D04 /* ProjectWeb.swift in Sources */,
+				543BA072B6CCBF87C82C891A /* SAMReviewApp.swift in Sources */,
+				801932E0BC5EAA76C58529C7 /* SampleProjectView.swift in Sources */,
+				B4173B742397F05C50EE8D96 /* WebApp.swift in Sources */,
+				4B4A88D4A081389E5B9107F9 /* WorkspaceStyles.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BC656CE4C76CF2E3E0551BF6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CFD8CB7EC0CED965A09BCE72 /* AppUpdates.swift in Sources */,
+				89AA4FA36880CB18C90DE0D3 /* SAMClientApp.swift in Sources */,
+				B38360CAB00E33A22DB0532C /* StudioWebView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DAB916B644F692B1DB480003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				735EF10B4FE092F2C3EBD6C6 /* AppUpdates.swift in Sources */,
+				799FDAF6D8E9D21D9FD11E0F /* IngestModel.swift in Sources */,
+				6A8F1EEE240870AEC3C72116 /* IngestRows.swift in Sources */,
+				96A30B0FE3DEC8AB3931D60C /* IngestView.swift in Sources */,
+				9904D57B41B87683F46F412C /* LinkSpeedProbe.swift in Sources */,
+				640E979FE413571E6AF2AD83 /* PhoneCameras.swift in Sources */,
+				8CD00E9255202967A231FB16 /* ProjectIngestView.swift in Sources */,
+				2CA761EBB1A8203CF4655C6B /* StradaIngestApp.swift in Sources */,
+				D6BFF43CA442A59FF29F50DB /* StudioWebView.swift in Sources */,
+				B74E3F0A0D91A901E7EA4092 /* Thumbnails.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		7A0CC8D2FFF9603A38533489 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = ACA5D03719EBF98F1D13FEE2 /* S.A.M. Review */;
+			targetProxy = 4E33E1B4267D30A8AFEC75ED /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		25DC5CC7FCC95A18E0CD2E0F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				EXCLUDED_ARCHS = x86_64;
+				INFOPLIST_FILE = ClientApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.stradaxr.sam.client;
+				PRODUCT_NAME = "S.A.M. Client";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		2C54445D0FD429F034157A5B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				EXCLUDED_ARCHS = x86_64;
+				INFOPLIST_FILE = IngestApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.stradaxr.mam.ingest;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		4B566AFEFF0912DEEF182258 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ReviewApp/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "S.A.M. Review";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to the studio host you choose to review project footage.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.stradaxr.sam.review;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		66BB6905663C0A31B01EB85E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ReviewApp/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "S.A.M. Review";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to the studio host you choose to review project footage.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.stradaxr.sam.review;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		88EFB0B9AC3551CC8F96402C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.stradaxr.sam.review.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = "S.A.M. Review";
+			};
+			name = Debug;
+		};
+		A09E52035A2B639724358B90 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		DD38C7167F9141E74BBB4E18 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		DD8C544F572D1D418164A5B1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				EXCLUDED_ARCHS = x86_64;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.stradaxr.mam;
+				PRODUCT_NAME = S.A.M;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		E4B96051D62F7F7F2EACCCB0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				EXCLUDED_ARCHS = x86_64;
+				INFOPLIST_FILE = IngestApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.stradaxr.mam.ingest;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		EB3EB1C21BBBF40B0985501F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.stradaxr.sam.review.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = "S.A.M. Review";
+			};
+			name = Release;
+		};
+		F285456E6BFE51C54DD804B9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				EXCLUDED_ARCHS = x86_64;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.stradaxr.mam;
+				PRODUCT_NAME = S.A.M;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		FAD4C253F2C0A6BBE7FDC4E4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				EXCLUDED_ARCHS = x86_64;
+				INFOPLIST_FILE = ClientApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.stradaxr.sam.client;
+				PRODUCT_NAME = "S.A.M. Client";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		49AE4864635E7F38BB341E02 /* Build configuration list for PBXNativeTarget "S.A.M. Review" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				66BB6905663C0A31B01EB85E /* Debug */,
+				4B566AFEFF0912DEEF182258 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		566CCA82DCCB535E5C883A27 /* Build configuration list for PBXNativeTarget "S.A.M. Review UI Tests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				88EFB0B9AC3551CC8F96402C /* Debug */,
+				EB3EB1C21BBBF40B0985501F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A5D992E9B7ACB9C7668BAA8C /* Build configuration list for PBXNativeTarget "StradaXR Ingest" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E4B96051D62F7F7F2EACCCB0 /* Debug */,
+				2C54445D0FD429F034157A5B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A96720500C5F4E3330C4C274 /* Build configuration list for PBXNativeTarget "S.A.M. Client" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				25DC5CC7FCC95A18E0CD2E0F /* Debug */,
+				FAD4C253F2C0A6BBE7FDC4E4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		BCB82F9F203C2825BAAA00BD /* Build configuration list for PBXNativeTarget "StradaXR A.I. MAM" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DD8C544F572D1D418164A5B1 /* Debug */,
+				F285456E6BFE51C54DD804B9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D2E1BD609F0A4F297DC8A832 /* Build configuration list for PBXProject "StradaXR A.I. MAM" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A09E52035A2B639724358B90 /* Debug */,
+				DD38C7167F9141E74BBB4E18 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		50A19B90624EAFB678ACF043 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		6C5DF674BE04A3AF53AA51F2 /* StradaMAMRemote */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = StradaMAMRemote;
+		};
+		82C991871C3E5AD3C2DE5A48 /* StradaMAMMedia */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = StradaMAMMedia;
+		};
+		9531B186B8FCBFE5C84AF4C5 /* StradaMAMAI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = StradaMAMAI;
+		};
+		A0FA4CE09D2AC0AA33F7868D /* StradaMAMMedia */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = StradaMAMMedia;
+		};
+		B0678C93E6E0FE4F86DD11A6 /* StradaMAMCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = StradaMAMCore;
+		};
+		CA9129A3CC52B50B688E1D69 /* StradaMAMCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = StradaMAMCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 0329EA4FACF0FEE29924D63D /* Project object */;
+}

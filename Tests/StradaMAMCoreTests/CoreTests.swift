@@ -87,6 +87,33 @@ private func makeAsset(_ path: String, start: Int = 0, duration: Int = 240, reel
         #expect(try catalog.markers(forAsset: broll.id).isEmpty)
     }
 
+    @Test func castNamesSelectDistinctPeopleAndTheirFirstAppearance() throws {
+        let catalog = try Catalog.inMemory()
+        let closeUp = try catalog.save(makeAsset("/cut/close-up.mov"))
+        let twoShot = try catalog.save(makeAsset("/cut/two-shot.mov"))
+        let reverse = try catalog.save(makeAsset("/cut/reverse.mov"))
+        let emma = Person(name: "Emma"), emmanuelle = Person(name: "Emmanuelle")
+        func appearances(_ asset: Asset, _ times: [(Double, Person)]) throws {
+            let faces = times.map { FaceSighting(assetID: asset.id, timeSeconds: $0.0, x: 0, y: 0, width: 0.2, height: 0.2, embedding: Data()) }
+            try catalog.replaceFaces(assetID: asset.id, with: faces)
+            for (face, moment) in zip(faces, times) { try catalog.assign(sightingIDs: [face.id], to: moment.1) }
+        }
+        try appearances(reverse, [(2, emmanuelle)])
+        #expect(try catalog.search("Emma").isEmpty)
+        try appearances(closeUp, [(8, emma), (6, emma)])
+        try appearances(twoShot, [(1, emmanuelle), (10, emma)])
+        try catalog.replaceTranscript(assetID: reverse.id, with: [
+            TranscriptSegment(assetID: reverse.id, startSeconds: 2, endSeconds: 3, text: "Emma is outside the hospital.")])
+        let result = try catalog.searchResults("  eMmA  ")
+        #expect(result.castName == "Emma")
+        #expect(Set(result.hits.map(\.assetID)) == [closeUp.id, twoShot.id])
+        #expect(result.hits.allSatisfy { $0.kind == .person && $0.snippet == "Emma" })
+        #expect(result.hits.first { $0.assetID == closeUp.id }?.timeSeconds == 6)
+        #expect(result.hits.first { $0.assetID == twoShot.id }?.timeSeconds == 10)
+        #expect(Set(try catalog.search("Emmanuelle").map(\.assetID)) == [reverse.id, twoShot.id])
+        #expect(try catalog.search("hosp").first?.kind == .transcript)
+    }
+
     @Test func namedPeopleBecomeSearchable() throws {
         let catalog = try Catalog.inMemory()
         let asset = try catalog.save(makeAsset("/Volumes/RAID/A.mov"))
@@ -543,6 +570,17 @@ func found(_ resolution: SourceResolution) -> Found { Found(resolution.asset?.id
         // Our own reader sees the originals, not the proxies.
         let doc = try #require(TimelineDocument(text: xml))
         #expect(doc.references.map(\.path) == ["/Volumes/RAID/Day 1/A001_C003.mov", "/Volumes/RAID/Day 1/B002 & C001.braw"])
+    }
+
+    @Test func finalCutKeepsAssetUIDWhenOriginalMoves() {
+        let clip = clips()[0]
+        let moved = EditorClip(asset: clip.asset.relocated(to: "/Finishing/Renamed.mov"), proxyPath: clip.proxyPath)
+        let uid = "uid=\"com.stradaxr.mam.\(clip.asset.id)\""
+        for input in [clip, moved] {
+            let xml = EditorExport.document(for: [input], target: .finalCutPro, media: .sources)
+            #expect(xml.contains(uid))
+            #expect(xml.contains("kind=\"proxy-media\""))
+        }
     }
 
     @Test func fractionalRatesStayExact() {

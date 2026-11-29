@@ -7,6 +7,7 @@ import Speech
 public enum AnalysisError: Error, LocalizedError {
     case speechNotAuthorized
     case speechUnavailable
+    case onDeviceSpeechUnavailable
     case audioExportFailed
     case noAudio
     case recognitionTimedOut
@@ -15,6 +16,7 @@ public enum AnalysisError: Error, LocalizedError {
         switch self {
         case .speechNotAuthorized: return "Speech recognition is not authorised. Enable it in System Settings › Privacy & Security."
         case .speechUnavailable: return "Speech recognition is not available for this language on this Mac."
+        case .onDeviceSpeechUnavailable: return "On-device speech recognition is not available for this language on this Mac."
         case .audioExportFailed: return "The clip's audio could not be read."
         case .noAudio: return "This clip has no audio to transcribe."
         case .recognitionTimedOut: return "Speech recognition stopped responding."
@@ -32,6 +34,9 @@ public struct Transcription: Sendable {
     public var firstError: String?
     /// Which channels were listened to, e.g. "track 1 ch 3".
     public var listenedTo: [String]
+
+    package static let noDialogue = Transcription(segments: [], silentSeconds: 0, failedStretches: 0,
+                                                   firstError: nil, listenedTo: [])
 
     /// A plain-language caveat for the person logging the footage, or nil when all is well.
     public var warning: String? {
@@ -51,23 +56,86 @@ public struct Transcription: Sendable {
 /// in pieces short enough for the recogniser to stay accurate, with the vocabulary of a film
 /// set (slate, take, sticks, room tone) primed, and silence left alone.
 public enum Transcriber {
+    public static var authorizationStatus: SFSpeechRecognizerAuthorizationStatus {
+        SFSpeechRecognizer.authorizationStatus()
+    }
+
     public static func requestAuthorization() async -> Bool {
         await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
         }
     }
 
+    public static func prepareOnDevice(locale: Locale, requestPermission: Bool) async throws {
+        if #available(macOS 26.0, *) {
+            try await OnDeviceSpeechAnalyzer.prepare(locale: locale)
+            return
+        }
+        if authorizationStatus == .notDetermined && requestPermission {
+            guard await requestAuthorization() else { throw AnalysisError.speechNotAuthorized }
+        }
+        guard authorizationStatus == .authorized else { throw AnalysisError.speechNotAuthorized }
+        guard let recognizer = SFSpeechRecognizer(locale: locale),
+              recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else {
+            throw AnalysisError.onDeviceSpeechUnavailable
+        }
+    }
+
     /// Transcribes a clip into caption-sized, time-coded segments.
     public static func transcribe(mediaURL: URL, assetID: String, locale: Locale = .current,
                                   extraVocabulary: [String] = [],
+                                  onDeviceOnly: Bool = false,
                                   progress: (@Sendable (Double) -> Void)? = nil) async throws -> Transcription {
-        guard await requestAuthorization() else { throw AnalysisError.speechNotAuthorized }
-        guard let recognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(),
-              recognizer.isAvailable else { throw AnalysisError.speechUnavailable }
+        let recognizer: SFSpeechRecognizer?
+        if #available(macOS 26.0, *), onDeviceOnly {
+            recognizer = nil
+        } else {
+            if onDeviceOnly {
+                guard authorizationStatus == .authorized else { throw AnalysisError.speechNotAuthorized }
+                recognizer = SFSpeechRecognizer(locale: locale)
+                guard recognizer?.supportsOnDeviceRecognition == true, recognizer?.isAvailable == true else {
+                    throw AnalysisError.onDeviceSpeechUnavailable
+                }
+            } else {
+                guard await requestAuthorization() else { throw AnalysisError.speechNotAuthorized }
+                recognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer()
+                guard recognizer?.isAvailable == true else { throw AnalysisError.speechUnavailable }
+            }
+        }
 
-        let audio = try await SpeechAudio.open(url: mediaURL)
-        let chunks = SpeechChunker.plan(levels: audio.levels, window: SpeechAudio.windowSeconds)
         let vocabulary = Array(Set(CinemaVocabulary.setVocabulary + extraVocabulary)).sorted()
+        let audio: SpeechAudio
+        do {
+            audio = try await SpeechAudio.open(url: mediaURL)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            #if os(macOS)
+            if onDeviceOnly {
+                let nativeError = error
+                do {
+                    return try await LocalSpeechAudioFallback.withMediaURL(for: mediaURL) { temporary in
+                        let extracted = try await SpeechAudio.open(url: temporary)
+                        return try await transcribeAudio(extracted, assetID: assetID, locale: locale, vocabulary: vocabulary,
+                                                         recognizer: recognizer, onDeviceOnly: true, progress: progress)
+                    }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    throw nativeError
+                }
+            }
+            #endif
+            throw error
+        }
+        return try await transcribeAudio(audio, assetID: assetID, locale: locale, vocabulary: vocabulary,
+                                         recognizer: recognizer, onDeviceOnly: onDeviceOnly, progress: progress)
+    }
+
+    private static func transcribeAudio(_ audio: SpeechAudio, assetID: String, locale: Locale, vocabulary: [String],
+                                        recognizer: SFSpeechRecognizer?, onDeviceOnly: Bool,
+                                        progress: (@Sendable (Double) -> Void)?) async throws -> Transcription {
+        let chunks = SpeechChunker.plan(levels: audio.levels, window: SpeechAudio.windowSeconds)
 
         var words: [TimedWord] = []
         var silent = 0.0, failed = 0
@@ -83,7 +151,14 @@ public enum Transcriber {
                 let samples = try audio.samples(from: chunk.start, to: chunk.end)
                 let file = try SpeechAudio.write(samples, name: "speech")
                 defer { try? FileManager.default.removeItem(at: file) }
-                let heard = try await recognise(file: file, with: recognizer, vocabulary: vocabulary)
+                let heard: [TimedWord]
+                if let recognizer {
+                    heard = try await recognise(file: file, with: recognizer, vocabulary: vocabulary, onDeviceOnly: onDeviceOnly)
+                } else if #available(macOS 26.0, *) {
+                    heard = try await OnDeviceSpeechAnalyzer.transcribe(samplesFile: file, locale: locale, vocabulary: vocabulary)
+                } else {
+                    throw AnalysisError.onDeviceSpeechUnavailable
+                }
                 // A recogniser fed room tone answers with a stray word or two ("thank you").
                 if chunk.level < 0.02, heard.count <= 3 { continue }
                 words += heard.map {
@@ -104,10 +179,10 @@ public enum Transcriber {
     }
 
     private static func recognise(file: URL, with recognizer: SFSpeechRecognizer,
-                                  vocabulary: [String]) async throws -> [TimedWord] {
+                                  vocabulary: [String], onDeviceOnly: Bool) async throws -> [TimedWord] {
         let request = SFSpeechURLRecognitionRequest(url: file)
         request.shouldReportPartialResults = false
-        request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+        request.requiresOnDeviceRecognition = onDeviceOnly || recognizer.supportsOnDeviceRecognition
         request.addsPunctuation = true
         request.taskHint = .dictation
         request.contextualStrings = vocabulary

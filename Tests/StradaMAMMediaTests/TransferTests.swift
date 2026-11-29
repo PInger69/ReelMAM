@@ -254,3 +254,70 @@ struct TransferProxyTests {
         #expect(try plain.library.catalog.proxies(forAsset: asset.id).isEmpty)
     }
 }
+
+extension TransferProxyTests {
+    @Test func mixedBatchAndProxyExportsRetainOriginalIdentity() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let card = root + "/CARD"
+        let storage = root + "/Originals"
+        try await makeClip(card + "/IMG_0001.mov", timecode: "01:00:00:00")
+        try await makeClip(card + "/IMG_0001.mp4", timecode: "02:00:00:00")
+        try await tools.runOffPool(tools.ffmpeg, [
+            "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+            "-i", "color=size=64x48", "-frames:v", "1", card + "/IMG_0002.jpg",
+        ])
+
+        var options = IngestClient.Options()
+        options.libraryFolder = root + "/Library"
+        options.presets = [.h264_720]
+        let opened = try IngestClient.openLibrary(options, tools: tools)
+        let source = TransferSource.folder(card, name: "Phone")
+        let items = TransferPlanner.scan(source, destination: storage, history: opened.history,
+                                         catalog: opened.library.catalog, storage: nil)
+        #expect(items.count == 3)
+        let result = await TransferRunner(items: items, history: opened.history, worker: opened.worker) { _ in }.run()
+        #expect(result.done == 3, "\(result.phases)")
+        #expect(result.cataloguedAssetIDs.count == 3)
+        let assets = try opened.library.catalog.allAssets()
+        let still = try #require(assets.filter(\.isImage).first)
+        #expect(still.width == 64 && still.height == 48)
+        #expect(try opened.library.catalog.proxies(forAsset: still.id).isEmpty)
+
+        let clips = opened.library.editorClips(for: assets)
+        let proxyPaths = clips.compactMap(\.proxyPath)
+        #expect(Set(proxyPaths).count == 2)
+        #expect(Set(proxyPaths.map { URL(fileURLWithPath: $0).lastPathComponent }) == ["IMG_0001.mov"])
+        let newestImport = try #require(assets.map(\.importedAt).max())
+        for clip in clips {
+            let proxies = try opened.library.catalog.proxies(forAsset: clip.asset.id)
+            let proxy = try #require(proxies.first)
+            #expect(proxy.createdAt >= newestImport)
+        }
+        let first = try #require(clips.first)
+        let firstProxy = try #require(first.proxyPath)
+        let newProxy = try await opened.library.makeProxy(for: first.asset, preset: .h264_720)
+        #expect(newProxy.path != firstProxy)
+        #expect(FileManager.default.fileExists(atPath: firstProxy))
+
+        let moved = root + "/Moved.mov"
+        try FileManager.default.moveItem(atPath: first.asset.sourcePath, toPath: moved)
+        var relocated = first.asset.relocated(to: moved)
+        relocated = try opened.library.catalog.save(relocated)
+        #expect(relocated.id == first.asset.id)
+        for editor in EditorTarget.allCases {
+            let url = URL(fileURLWithPath: root + "/" + editor.rawValue + "." + editor.fileExtension)
+            let exported = try EditorExport.write(to: url, clips: clips, target: editor, media: .proxies)
+            #expect(exported.count == 2)
+            let manifest = try JSONDecoder().decode(EditorProxyManifest.self, from: Data(contentsOf: exported[1]))
+            #expect(manifest.clips.count == 2)
+            let xml = try String(contentsOf: url, encoding: .utf8)
+            let result = try opened.library.relinkTimeline(text: xml, manifest: manifest)
+            let relink = try #require(result)
+            #expect(relink.unresolvedCount == 0)
+            #expect(relink.resolutions.contains { $0.resolution.asset?.sourcePath == moved
+                                                 && $0.resolution.evidence == .exportManifest })
+            let movedProxy = "/Other Drive/" + firstProxy.split(separator: "/").suffix(2).joined(separator: "/")
+            #expect(manifest.matches(proxyPath: movedProxy, mappedPath: nil).first?.assetID == first.asset.id)
+        }
+    }
+}

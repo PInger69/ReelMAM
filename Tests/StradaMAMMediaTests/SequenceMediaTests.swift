@@ -159,20 +159,27 @@ struct SequencePlaybackAndLookTests {
         // Swift's own thread pool. Waiting here on one of that pool's threads stalled the whole
         // run once every thread was waiting, so the wait happens on a thread of its own.
         nonisolated(unsafe) let reading = output
-        let next: CMSampleBuffer? = await withCheckedContinuation { continuation in
+        let pixel: [Int]? = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: reading.copyNextSampleBuffer())
+                guard let sample = reading.copyNextSampleBuffer(),
+                      let buffer = CMSampleBufferGetImageBuffer(sample),
+                      CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+                guard let base = CVPixelBufferGetBaseAddress(buffer) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let row = CVPixelBufferGetHeight(buffer) / 2, column = CVPixelBufferGetWidth(buffer) / 2
+                let bytes = base.advanced(by: row * CVPixelBufferGetBytesPerRow(buffer) + column * 4)
+                    .assumingMemoryBound(to: UInt8.self)
+                continuation.resume(returning: [Int(bytes[2]), Int(bytes[1]), Int(bytes[0])])
             }
         }
-        let sample = try #require(next, "no frame: \(String(describing: reader.error))")
-        let buffer = try #require(CMSampleBufferGetImageBuffer(sample))
-        CVPixelBufferLockBaseAddress(buffer, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-        let base = try #require(CVPixelBufferGetBaseAddress(buffer))
-        let row = CVPixelBufferGetHeight(buffer) / 2, column = CVPixelBufferGetWidth(buffer) / 2
-        let bytes = base.advanced(by: row * CVPixelBufferGetBytesPerRow(buffer) + column * 4).assumingMemoryBound(to: UInt8.self)
-        reader.cancelReading()
-        return [Int(bytes[2]), Int(bytes[1]), Int(bytes[0])]
+        defer { reader.cancelReading() }
+        return try #require(pixel, "no readable frame: \(String(describing: reader.error))")
     }
 
     private func close(_ a: [Int], _ b: [Int], within tolerance: Int = 6) -> Bool {

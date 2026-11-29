@@ -101,11 +101,13 @@ package() {
     grep -E "error:|BUILD FAILED" "$DERIVED-$file_stem.log" | sort -u | head -50 >&2
     exit 1
   fi
-  local built="$DERIVED/Build/Products/Release/$scheme.app"
+  local product="$scheme"
+  [ "$scheme" != "StradaXR A.I. MAM" ] || product="S.A.M"
+  local built="$DERIVED/Build/Products/Release/$product.app"
   local stage="$DERIVED/stage-$file_stem"
   rm -rf "$stage"; mkdir -p "$stage"
-  ditto "$built" "$stage/$scheme.app"
-  local app="$stage/$scheme.app"
+  ditto "$built" "$stage/$product.app"
+  local app="$stage/$product.app"
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$app/Contents/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$app/Contents/Info.plist"
 
@@ -122,7 +124,24 @@ package() {
   fi
   codesign --verify --deep --strict "$app"
 
-  # Disk image: the app beside a link to Applications, to drag across.
+  local components=(--component "$app" /Applications)
+  if [ "$scheme" = "StradaXR A.I. MAM" ]; then
+    local helper="$stage/StradaXR Ingest.app"
+    xcodebuild -project "$PROJECT" -scheme "StradaXR Ingest" -configuration Release -destination 'platform=macOS' \
+      -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=NO build > "$DERIVED-ingest-component.log" 2>&1
+    ditto "$DERIVED/Build/Products/Release/StradaXR Ingest.app" "$helper"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$helper/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$helper/Contents/Info.plist"
+    if [ -n "$SIGN" ]; then
+      codesign --force --options runtime --timestamp --sign "$SIGN" ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} "$helper"
+    else
+      codesign --force --deep --sign - "$helper"
+    fi
+    codesign --verify --deep --strict "$helper"
+    components+=(--component "$helper" /Applications)
+  fi
+
+  # Disk image: the apps beside a link to Applications, to drag across.
   local dmg="$OUT/$file_stem-$VERSION.dmg"
   rm -f "$dmg"
   ln -s /Applications "$stage/Applications"
@@ -135,7 +154,7 @@ package() {
   rm -f "$pkg"
   local pkg_sign=()
   [ -n "$INSTALLER_SIGN" ] && pkg_sign=(--sign "$INSTALLER_SIGN" ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} --timestamp)
-  productbuild --component "$app" /Applications --identifier "$bundle_id.pkg" --version "$VERSION" ${pkg_sign[@]+"${pkg_sign[@]}"} "$pkg"
+  productbuild "${components[@]}" --identifier "$bundle_id.pkg" --version "$VERSION" ${pkg_sign[@]+"${pkg_sign[@]}"} "$pkg"
 
   if $notarizing; then
     notarize "$dmg"

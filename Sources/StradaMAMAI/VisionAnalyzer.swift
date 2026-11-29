@@ -2,6 +2,8 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 import StradaMAMCore
 import Vision
 
@@ -45,8 +47,9 @@ public enum VisionAnalyzer {
         for (index, time) in times.enumerated() {
             try Task.checkCancellation()
             progress?(Double(index) / Double(times.count))
-            guard let image = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
+            guard let sample = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600))
             else { continue }
+            let image = sample.image
 
             let classify = VNClassifyImageRequest()
             let readText = VNRecognizeTextRequest()
@@ -95,19 +98,7 @@ public enum VisionAnalyzer {
                 texts.append(FrameLabel(label: candidate.string, confidence: Double(candidate.confidence),
                                         timeSeconds: time))
             }
-            for face in bigFaces.sorted(by: { $0.boundingBox.width > $1.boundingBox.width }).prefix(4)
-            where face.boundingBox.width >= 0.04 && faces.count < 240 {
-                guard let embedding = faceEmbedding(in: image, box: face.boundingBox) else { continue }
-                // The same face in neighbouring samples adds nothing to the catalogue but weight.
-                let vector = FaceSighting.vector(from: embedding)
-                if faces.suffix(6).contains(where: {
-                    time - $0.timeSeconds < 20 && FaceClusterer.cosineSimilarity($0.vector, vector) >= 0.96
-                }) { continue }
-                faces.append(FaceSighting(
-                    assetID: asset.id, timeSeconds: time,
-                    x: face.boundingBox.minX, y: face.boundingBox.minY,
-                    width: face.boundingBox.width, height: face.boundingBox.height, embedding: embedding))
-            }
+            collectFaces(bigFaces, in: image, assetID: asset.id, time: sample.actualTime.seconds, into: &faces)
             if let current = featurePrint.results?.first {
                 if let previous = previousPrint {
                     var distance: Float = 0
@@ -127,19 +118,18 @@ public enum VisionAnalyzer {
         return VisualAnalysis(tags: LabelRules.apply(rules, to: tags), faces: faces)
     }
 
-    /// Crops the face (with a little margin) and returns its feature print as Float32 data.
-    private static func faceEmbedding(in image: CGImage, box: CGRect) -> Data? {
-        let width = CGFloat(image.width), height = CGFloat(image.height)
-        // Vision boxes are normalised with a bottom-left origin; CGImage cropping is top-left.
-        let rect = CGRect(x: box.minX * width, y: (1 - box.maxY) * height,
-                          width: box.width * width, height: box.height * height)
-            .insetBy(dx: -box.width * width * 0.15, dy: -box.height * height * 0.15)
-            .intersection(CGRect(x: 0, y: 0, width: width, height: height))
-        guard !rect.isEmpty, let crop = image.cropping(to: rect) else { return nil }
-        let request = VNGenerateImageFeaturePrintRequest()
-        guard (try? VNImageRequestHandler(cgImage: crop).perform([request])) != nil,
-              let observation = request.results?.first, observation.elementType == .float else { return nil }
-        return observation.data
+    public static func clipPoster(mediaURL: URL) async throws -> Data {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: mediaURL))
+        generator.maximumSize = CGSize(width: 384, height: 240)
+        generator.appliesPreferredTrackTransform = true
+        let frame = try await generator.image(at: .zero).image
+        let bytes = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationAddImage(dest, frame, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { throw CocoaError(.fileWriteUnknown) }
+        return bytes as Data
     }
 }
 #endif

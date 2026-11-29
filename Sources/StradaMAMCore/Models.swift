@@ -33,6 +33,7 @@ public struct Asset: Codable, Identifiable, Hashable, Sendable, FetchableRecord,
     public var fingerprint: String?
     public var decodePath: DecodePath
     public var container: String?
+    public var detectedMediaKind: MediaKind?
     public var videoCodec: String?
     public var width: Int
     public var height: Int
@@ -103,6 +104,11 @@ public struct Asset: Codable, Identifiable, Hashable, Sendable, FetchableRecord,
         copy.volumeName = parts.first == "Volumes" && parts.count > 1 ? String(parts[1]) : nil
         return copy
     }
+
+    public var mediaKind: MediaKind {
+        detectedMediaKind ?? MediaKind.inferred(path: fileName, hasPicture: width > 0 || height > 0 || !(videoCodec ?? "").isEmpty, channels: audioChannels, formatName: formatName)
+    }
+    public var isImage: Bool { mediaKind == .image }
 
     public var frameRate: FrameRate { FrameRate(frameRateNum, frameRateDen) }
     public var durationSeconds: Double { frameRate.seconds(forFrames: durationFrames) }
@@ -192,6 +198,7 @@ public struct TranscriptSegment: Codable, Identifiable, Hashable, Sendable, Fetc
     public var startSeconds: Double
     public var endSeconds: Double
     public var text: String
+    public var speakerPersonID: String? = nil
     public var speaker: String?
 
     public init(id: String = newID(), assetID: String, startSeconds: Double, endSeconds: Double,

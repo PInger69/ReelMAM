@@ -3,6 +3,8 @@ import Foundation
 /// Decodes `ffprobe -print_format json -show_format -show_streams` output.
 public struct FFProbeResult: Decodable, Sendable {
     public struct Stream: Decodable, Sendable {
+        public struct Disposition: Decodable, Sendable { public let attached_pic: Int? }
+        public var disposition: Disposition?
         public var codec_type: String?
         public var codec_name: String?
         public var codec_tag_string: String?
@@ -15,7 +17,11 @@ public struct FFProbeResult: Decodable, Sendable {
         public var nb_frames: String?
         public var duration: String?
         public var channels: Int?
+        public var channel_layout: String?
+        public var sample_rate: String?
         public var color_space: String?
+        public var color_primaries: String?
+        public var color_transfer: String?
         public var tags: [String: String]?
     }
 
@@ -45,19 +51,41 @@ public struct FFProbeResult: Decodable, Sendable {
 
     /// The catalog asset ID embedded in a proxy, if this file is one of ours.
     public var embeddedAssetID: String? { tag(ProxyMetadataKey.assetID) ?? tag(ProxyMetadataKey.legacyAssetID) }
+    public var embeddedSourceRevision: String? { tag(ProxyMetadataKey.sourceRevision) }
     public var embeddedSourcePath: String? { tag(ProxyMetadataKey.sourcePath) ?? tag(ProxyMetadataKey.legacySourcePath) }
+    public var embeddedEditorialColorProfile: String? { tag(ProxyMetadataKey.editorialColorProfile) }
     public var timecodeString: String? { tag("timecode") }
 
     /// The picture stream, ignoring cover art and thumbnails.
     public var videoStream: Stream? {
-        streams.first { $0.codec_type == "video" && ($0.width ?? 0) > 0 }
-            ?? streams.first { $0.codec_type == "video" }
+        let picture = streams.filter { $0.codec_type == "video" && $0.disposition?.attached_pic != 1 }
+        return picture.first { ($0.width ?? 0) > 0 } ?? picture.first
     }
 
     /// Maker hints from the container (MXF company / product name, QuickTime make and model).
     public var vendorHint: String {
         ["company_name", "product_name", "make", "com.apple.quicktime.make", "com.apple.quicktime.model"]
             .compactMap { tag($0) }.joined(separator: " ")
+    }
+
+    /// Classify the streams actually carried by the container. Proxy verification still requires a picture.
+    public func mediaAsset(path: String) -> Asset? {
+        if var picture = asset(path: path) {
+            picture.detectedMediaKind = FormatIdentity.isImage(path) ? .image : .video
+            return picture
+        }
+        let audio = streams.filter { $0.codec_type == "audio" }
+        guard let first = audio.first else { return nil }
+        let seconds = Double(format.duration ?? "") ?? Double(first.duration ?? "") ?? 0
+        let rate = FrameRate.fps24
+        var asset = Asset(sourcePath: path, fileSize: Int64(format.size ?? "") ?? 0, decodePath: .ffmpeg,
+                          container: (path as NSString).pathExtension.lowercased(), frameRate: rate,
+                          durationFrames: seconds.isFinite && (0...Double(Int32.max)).contains(seconds) ? rate.frames(forSeconds: seconds) : 0,
+                          audioChannels: audio.compactMap(\.channels).reduce(0, +),
+                          formatName: first.codec_name?.uppercased() ?? "Audio", scan: .unknown,
+                          capturedAt: tag("creation_time").flatMap { ISO8601DateFormatter.flexible.date(from: $0) })
+        asset.detectedMediaKind = .audio
+        return asset
     }
 
     /// Builds a catalog asset from the probe. Returns nil when the file has no video stream.

@@ -205,7 +205,11 @@ public final class RemoteServer: @unchecked Sendable {
                     let peer = self.peerKey(for: request)
                     DispatchQueue.global(qos: .userInitiated).async {
                         let response = self.handler(request, peer)
-                        self.queue.async { self.respond(response, keepAlive: request.keepAlive) }
+                        self.queue.async {
+                            var wire = response
+                            if request.method == "HEAD" { wire.body = .headOnly(length: response.body.length) }
+                            self.respond(wire, keepAlive: request.keepAlive)
+                        }
                     }
                 }
             }
@@ -240,6 +244,10 @@ public final class RemoteServer: @unchecked Sendable {
                     finish(0, false)
                     return respond(.error(404, "not found"), keepAlive: false)
                 }
+                send(head, failed: { finish(0, false); try? handle.close() }) {
+                    self.stream(handle, from: offset, remaining: length, finish: finish) { self.finish(keepAlive: keepAlive) }
+                }
+            case .openedFile(let handle, let offset, let length):
                 send(head, failed: { finish(0, false); try? handle.close() }) {
                     self.stream(handle, from: offset, remaining: length, finish: finish) { self.finish(keepAlive: keepAlive) }
                 }

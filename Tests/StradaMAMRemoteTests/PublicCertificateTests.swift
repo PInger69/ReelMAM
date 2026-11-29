@@ -273,8 +273,8 @@ private func freePort() -> UInt16 {
     return UInt16(bigEndian: address.sin_port)
 }
 
-private struct NoMark: ProxyWatermarker {
-    func state(for proxy: ProxyRecord, asset: Asset) -> WatermarkState { .preparing }
+private struct NoMark: ProxyDeliveryProvider {
+    func state(for proxy: ProxyRecord, asset: Asset) -> ProxyDeliveryState { .preparing }
 }
 
 // MARK: Tests
@@ -378,7 +378,7 @@ private struct NoMark: ProxyWatermarker {
     private func makeHub(_ ca: FakeAuthority) throws -> (RemoteHub, RemoteConfig) {
         let root = NSTemporaryDirectory() + "hubpub-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: root + "/Proxies", withIntermediateDirectories: true)
-        let hub = try RemoteHub(directory: root + "/hub", catalog: try Catalog.inMemory(), watermarker: NoMark())
+        let hub = try RemoteHub(directory: root + "/hub", catalog: try Catalog.inMemory(), provider: NoMark())
         hub.authority = ca.authority
         ca.challengePort = freePort()
         var config = RemoteConfig(transport: .direct, publicHost: "mam.test", proxyRoots: [root + "/Proxies"],

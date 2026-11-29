@@ -42,3 +42,21 @@ struct IngestCount: View {
         }
     }
 }
+
+@MainActor
+enum EditorHandoff {
+    static func save(_ clips: [EditorClip], target: EditorTarget, media: EditorMedia,
+                     collectionName: String, pathMappings: [PathMapping] = []) throws -> Bool {
+        let panel = NSSavePanel()
+        let label = media == .proxies ? "proxies" : "originals"
+        panel.nameFieldStringValue = "StradaXR \(label) for \(target.displayName).\(target.fileExtension)"
+        panel.message = media == .proxies
+            ? "Import the XML in \(target.displayName). Keep the Strada proxy manifest for finishing."
+            : "Import the XML in \(target.displayName)."
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        let files = try EditorExport.write(to: url, clips: clips, target: target, media: media,
+                                           collectionName: collectionName, pathMappings: pathMappings)
+        NSWorkspace.shared.activateFileViewerSelecting(files)
+        return true
+    }
+}

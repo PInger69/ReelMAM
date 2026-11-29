@@ -9,6 +9,8 @@ public struct Bin: Codable, Identifiable, Hashable, Sendable, FetchableRecord, P
     public var name: String
     public var parentID: String?
     /// Search text for a smart bin; nil for an ordinary bin that holds what is put in it.
+    public var castMemberIDs: String? = nil
+    public var castPeople: [String]? { castMemberIDs.map { $0.split(separator: ",").map(String.init) } }
     public var smartQuery: String?
     public var sortIndex: Int
     public var createdAt: Date
@@ -23,7 +25,7 @@ public struct Bin: Codable, Identifiable, Hashable, Sendable, FetchableRecord, P
         self.createdAt = createdAt
     }
 
-    public var isSmart: Bool { smartQuery != nil }
+    public var isSmart: Bool { smartQuery != nil || castMemberIDs != nil }
 }
 
 /// A bin with its nested bins, ready to show as an outline.
@@ -87,6 +89,7 @@ extension Catalog {
     public func assetIDs(inBin binID: String) throws -> Set<String> {
         let all = try bins()
         guard let bin = all.first(where: { $0.id == binID }) else { return [] }
+        if let people = bin.castPeople { return try castAssetIDs(people) }
         if let query = bin.smartQuery {
             return Set(try search(query, limit: 5000).map(\.assetID))
         }
@@ -103,9 +106,15 @@ extension Catalog {
         }
         // Smart bins nested inside contribute their matches too.
         for nested in all where ids.contains(nested.id) && nested.id != binID {
-            if let query = nested.smartQuery { result.formUnion(try search(query, limit: 5000).map(\.assetID)) }
+            if let people = nested.castPeople { result.formUnion(try castAssetIDs(people)) }
+            else if let query = nested.smartQuery { result.formUnion(try search(query, limit: 5000).map(\.assetID)) }
         }
         return result
+    }
+
+    private func castAssetIDs(_ people: [String]) throws -> Set<String> {
+        guard !people.isEmpty else { return [] }
+        return try db.read { try String.fetchSet($0, sql: Self.castPredicate(people.count), arguments: StatementArguments(people)) }
     }
 
     /// How many clips each bin shows, for the sidebar.

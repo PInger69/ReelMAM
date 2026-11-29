@@ -6,18 +6,17 @@ public enum Watermark {
     public static let text = "StradaXR"
 }
 
-public enum WatermarkState: Sendable, Equatable {
+public enum ProxyDeliveryState: Sendable, Equatable {
     case ready(path: String)
     /// Being rendered; ask again shortly.
     case preparing
     case failed(String)
 }
 
-/// Produces the marked copy of a proxy. The server hands out only these copies, never the
-/// clean proxy, so the mark cannot be skipped.
-public protocol ProxyWatermarker: Sendable {
-    /// The marked copy of `proxy`, started in the background if it does not exist yet.
-    func state(for proxy: ProxyRecord, asset: Asset) -> WatermarkState
+/// Selects or prepares the file served to an authenticated editor.
+public protocol ProxyDeliveryProvider: Sendable {
+    /// Returns the deliverable file or the state of its preparation.
+    func state(for proxy: ProxyRecord, asset: Asset) -> ProxyDeliveryState
 }
 
 /// Builds the FFmpeg run that turns a proxy into its watermarked remote copy. The overlay

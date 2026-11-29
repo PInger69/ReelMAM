@@ -3,6 +3,25 @@ import GRDB
 
 /// Editing what the A.I. found: one tag at a time, or a rule that corrects a label everywhere.
 extension Catalog {
+    /// A repeated submission at the same frame returns the original tag.
+    public func addReviewTag(assetID: String, label raw: String, seconds: Double) throws -> SceneTag {
+        let label = raw.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !label.isEmpty, label.count <= 120, label.rangeOfCharacter(from:.controlCharacters) == nil,
+              seconds.isFinite, seconds >= 0 else { throw ClipReviewError.invalid }
+        return try db.write { db in
+            guard let asset = try Asset.fetchOne(db,key:assetID) else { throw ClipReviewError.missing }
+            guard seconds <= asset.durationSeconds + 0.05 else { throw ClipReviewError.invalid }
+            let time = min(asset.durationSeconds, (seconds * asset.frameRate.fps).rounded() / asset.frameRate.fps)
+            if let existing = try SceneTag.fetchOne(db,sql:"SELECT * FROM sceneTag WHERE assetID=? AND kind='label' AND userEdited=1 AND label=? AND startSeconds=? AND endSeconds=?",arguments:[assetID,label,time,time]) {
+                return existing
+            }
+            let tag = SceneTag(assetID:assetID,kind:.label,label:label,confidence:1,startSeconds:time,endSeconds:time,userEdited:true)
+            try tag.insert(db)
+            try Self.reindex(db,assetID:assetID)
+            return tag
+        }
+    }
+
     // MARK: One tag
 
     /// Adds a tag by hand (a person's own note on a moment) or saves a changed one.

@@ -110,6 +110,22 @@ public enum PictureFormat {
     }
 }
 
+public enum MediaKind: String, Codable, CaseIterable, Sendable {
+    case video = "Video"
+    case audio = "Audio"
+    case image = "Image"
+
+    /// Used for legacy records and originals that the host cannot probe.
+    public static func inferred(path: String, hasPicture: Bool = false, channels: Int = 0, formatName: String = "") -> Self {
+        if FormatIdentity.isImage(path) { return .image }
+        if FormatIdentity.isAudio(path) { return .audio }
+        let ext = (path as NSString).pathExtension.lowercased()
+        if hasPicture || FormatIdentity.rawMovieExtensions.contains(ext) || formatName.hasPrefix("Sony X-OCN") { return .video }
+        if channels > 0 { return .audio }
+        return .video
+    }
+}
+
 /// What a file is, worked out from its extension and whatever a probe could read —
 /// including camera RAW formats that no bundled decoder can open yet.
 public struct FormatIdentity: Hashable, Sendable {
@@ -149,7 +165,26 @@ public struct FormatIdentity: Hashable, Sendable {
     ]
 
     /// Every extension the app will catalogue.
-    public static let importableExtensions: Set<String> = Set(byExtension.keys).union([
+    public static let imageExtensions: Set<String> = [
+        "jpg", "jpeg", "heic", "heif", "png", "tif", "tiff", "gif", "webp", "dng"
+    ]
+
+    public static func isImage(_ path: String) -> Bool {
+        imageExtensions.contains((path as NSString).pathExtension.lowercased())
+    }
+
+    static let rawMovieExtensions = Set(byExtension.keys).subtracting(imageExtensions)
+
+    public static let audioExtensions: Set<String> = [
+        "wav", "wave", "bwf", "w64", "rf64", "aif", "aiff", "aifc", "caf", "m4a", "m4b",
+        "aac", "mp3", "mp2", "flac", "ogg", "oga", "opus", "ac3", "eac3", "wma", "amr"
+    ]
+
+    public static func isAudio(_ path: String) -> Bool {
+        audioExtensions.contains((path as NSString).pathExtension.lowercased())
+    }
+
+    public static let importableExtensions: Set<String> = Set(byExtension.keys).union(audioExtensions).union([
         "mov", "mp4", "m4v", "qt", "mxf", "mkv", "avi", "webm", "mts", "m2ts", "ts", "mpg", "mpeg",
         "wmv", "flv", "dv", "3gp", "ogv", "vob", "m2v", "y4m",
     ])

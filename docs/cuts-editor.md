@@ -196,7 +196,7 @@ primaries.
 
 Not built in this task. Two ways, with what each takes:
 
-1. **Bake it into the watermarked viewing copy** (recommended). The copy served to editors is already
+1. **Bake it into an optional watermarked viewing copy.** The current pilot delivers clean HEVC directly. In the optional marked-render workflow, the copy is
    re-encoded by FFmpeg to add the StradaXR mark (`WatermarkRenderer`). Baking the look is one more
    filter in that same pass, before the mark: `lut3d=file=<look>.cube`. `ColorLUT.cubeText` already
    writes the built-in conversions as `.cube` files, so the browser copy and the Mac app would use the

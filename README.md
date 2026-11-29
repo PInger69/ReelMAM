@@ -33,7 +33,8 @@ said and shown in it.
 | Cuts editor: named sequences of cuts, played through from proxies; export as a timeline (FCPXML, Premiere XML, EDL) linked to the camera originals, or as a package with the originals copied and checked; a Rec.709 viewing look for log footage and `.cube` LUTs. See `docs/cuts-editor.md` | Model, exports, package, playback and look built and tested; the editor screen compiles but has not been run by hand; nothing imported into an editing app or tried on camera footage yet |
 | Camera RAW decoding (Blackmagic RAW, Sony X-OCN / RAW, ARRIRAW, REDCODE ...) | Not built. These clips are catalogued, searchable and relinkable; playback and proxies need each maker's SDK |
 | macOS app: library grid with hover scrub, player with JKL shuttle, frame stepping, mark in / out, markers and subclips, inspector | Written; verified only by the macOS CI build, not yet run by hand |
-| On-device A.I. (Apple Vision and Speech): speech-to-text, shot detection, scene / object labels, on-screen text, face grouping | Written; verified only by the macOS CI build, not yet run on real footage |
+| On-device A.I. (Apple Vision and Speech): speech-to-text, shot detection, scene / object labels, on-screen text, face grouping | Picture and sound tests run on macOS. See project Face Detection below for real-footage coverage. |
+| Project Face Detection (studio owner) | Open a project → Face Detection → Scan project proxies to scan existing proxies and keep scanning as new verified proxies arrive. Name a face once from the gallery. S.A.M. uses the confirmed portrait to link strong matches, and Review clips shows one entry per clip for that person. |
 
 ## Cinema logging, editable labels and scale
 
@@ -94,19 +95,26 @@ out like a two-pane copy tool:
   library). New clips are ticked; tick or untick any of them, or filter the list by status.
 - The bar at the bottom gives the clips and bytes ticked, the time the copy should take from each
   source's connection speed, and whether the destination has room.
-- **Copy** copies the ticked clips, one at a time per source and every source at once. Each copy is
-  written in fixed-size buffers, a failed read or write is tried again from the same place for
-  about two and a half minutes, and the copy takes the clip's name only once it has been read back
-  and matches the source. A pulled card or a write error marks that clip as failed and the rest
-  carry on; the failed ones stay ticked so Copy tries just those again. While the next clip
-  copies, the one before is added to the library and given a proxy. A ticked clip that is already
-  at the destination is not copied again, only proxied.
-- With no destination chosen, nothing is copied: clips are proxied where they are, for when the
-  source is already the NAS.
+- **Copy** processes one clip at a time per source. Mounted cards and drives use buffered copies
+  with readback verification. The app catalogues completed copies, then starts the batch’s proxies.
+  A failed clip stays selected for retry.
+- With no destination chosen, mounted clips can be proxied where they already live.
 
-iPhones do not mount as volumes, so their videos are listed and fetched through the system's camera
-import service (Image Capture). The phone must be unlocked and trusted with the Mac. A fetched clip
-is checked against the size the phone gave and read back once; phones give no checksum to compare.
+### Copying a large clip from a cabled iPhone
+
+Unlock the phone, trust the Mac, and keep it connected. Select a destination, select the clip
+and click **Copy**. Ingest uses Image Capture to request up to 4 MiB at a time. It writes each
+block before requesting the next and calculates SHA-256 over the bytes received from the phone.
+**Checking** rereads the destination. The final movie name is published only after the file size
+and both SHA-256 values match. The checksum is recorded in the Mac’s copy history when the
+destination provides file identity metadata.
+
+If the phone disconnects or a read goes unanswered for 90 seconds, the unfinished copy stays
+beside the destination as `.ingest-partial`. Reconnect, scan and click **Copy** for the same
+clip and destination. Ingest rereads the camera stream from byte zero and compares the saved
+prefix before writing the remaining bytes. If the prefix differs, choose a fresh destination.
+Older `.partial` files stay untouched. An existing movie at the target path can be compared
+read-only. A size or checksum conflict leaves both versions in place.
 
 ## Installers and code signing
 
@@ -126,7 +134,16 @@ certificate (paid Apple Developer Program membership) and notarized by Apple:
   `security find-identity -v` lists the exact certificate names.
 - **On GitHub**, the **Release** workflow (Actions › Release › Run workflow, or a `v0.2.0` tag) does
   the same and publishes the installers as a release, from certificates and an App Store Connect API
-  key stored as repository secrets; `.github/workflows/release.yml` lists them.
+  key stored as repository secrets. The workflow publishes stable releases only when both
+  Developer ID signatures and Apple notarization are configured. Unsigned builds remain
+  available as workflow test artifacts.
+
+In S.A.M. Studio Host and StradaXR Ingest, choose **Check for Updates…** in the app menu. The
+app downloads the official installer after you approve the download, verifies the published
+SHA-256 and checks the StradaXR Developer ID and notarization before saving it in Downloads.
+Finish active jobs and quit the app before opening the installer. In S.A.M. Client, use
+**Download Host Update…** from a signed-in HTTPS workspace to download the package the host
+administrator has published.
 
 ## The ingest client
 
@@ -188,11 +205,11 @@ when the client adds clips while it is open.
 
 Every build on GitHub packages the app. On the repository's **Actions** tab, open the latest
 successful run and download the **StradaXR-AI-MAM** artifact. Unzip it twice to get
-`StradaXR A.I. MAM.app`, move it to Applications, then clear the download quarantine once, because the
+`S.A.M.app`, move it to Applications, then clear the download quarantine once, because the
 build is not signed with an Apple Developer ID:
 
 ```bash
-xattr -dr com.apple.quarantine "/Applications/StradaXR A.I. MAM.app"
+xattr -dr com.apple.quarantine "/Applications/S.A.M.app"
 ```
 
 ## Building
@@ -240,7 +257,30 @@ being used where it is.
   format only; their raster and timecode are filled in where the container exposes them.
 - Interlaced sources are deinterlaced in their proxies.
 - Formats AVFoundation cannot play (MXF, MKV, ...) play through their proxy.
-- Face grouping uses a general image embedding, so its matching threshold needs tuning on
-  real footage; a dedicated face-recognition model is the next step.
+- Apple Vision detects faces and groups nearby samples. The private ComfyUI SFace worker compares
+  portraits against confirmed examples in that project. Uncertain matches stay available for
+  review. Inspect individual frames from Review clips when a correction is needed.
 - Speech-to-text uses Apple's recogniser; long clips may want a Whisper-based engine.
 - Proxy speed on Apple Silicon has not been measured; each proxy records its speed so it can be.
+
+
+## S.A.M. desktop and browser: one workspace
+
+The desktop application is **S.A.M.** (`S.A.M.app` on disk).
+Its main window renders the same authenticated, loopback-served web application used by browser
+S.A.M. Projects, review, search, clips and cuts therefore use one UI implementation, API and
+catalogue. The macOS application continues to own the host and background ingest services.
+Browser workspace changes ship to both surfaces when the updated host is installed and each
+surface reloads. Saved project and clip changes are read from the same host; transient navigation
+and session cookies remain private to each surface. Existing views may need to refresh to see
+changes made in another window; this does not introduce universal live collaborative editing.
+
+Use **Studio > Open in Browser** for the browser workspace, **Studio > Reload Workspace** (Cmd-R)
+to reload desktop, and **Studio > Host Controls** for native library diagnostics and administration.
+Settings remain available in the macOS Settings window. Preserve `com.stradaxr.mam` and the existing
+Application Support library on upgrade. Closing a workspace window leaves the host running;
+quitting S.A.M. stops the local server used by both surfaces.
+
+See `AGENTS.md` for the required parity policy. Media imports and proxy generation must not be
+reimplemented in the WebKit wrapper. WebKit has separate browser cookies, so desktop uses the
+same `/join` authentication flow instead of copying credentials from Chrome.

@@ -142,7 +142,7 @@ public enum FaceClusterer {
     /// Greedy centroid clustering. Sightings already assigned to a person seed that person's
     /// cluster, so naming someone once carries over to every later clip.
     /// Returns personID -> sighting IDs for sightings that were unassigned.
-    public static func cluster(_ sightings: [FaceSighting], threshold: Float = 0.82) -> [String: [String]] {
+    public static func cluster(_ sightings: [FaceSighting], threshold: Float = 0.82, differentFacesPerFrame: Bool = false) -> [String: [String]] {
         struct Cluster {
             var personID: String
             var sum: [Float]
@@ -163,11 +163,19 @@ public enum FaceClusterer {
             }
         }
         var assignments: [String: [String]] = [:]
+        var occupied = Set<String>()
+        var lastTime: Double?, lastAsset: String?
         for sighting in sightings where sighting.personID == nil {
+            if lastTime != sighting.timeSeconds || lastAsset != sighting.assetID {
+                occupied.removeAll(keepingCapacity: true)
+                lastTime = sighting.timeSeconds
+                lastAsset = sighting.assetID
+            }
             let vector = sighting.vector
             guard !vector.isEmpty else { continue }
             var best: (index: Int, similarity: Float)?
             for (index, cluster) in clusters.enumerated() {
+                if differentFacesPerFrame && occupied.contains(cluster.personID) { continue }
                 let similarity = cosineSimilarity(vector, cluster.centroid)
                 if similarity >= threshold, similarity > (best?.similarity ?? -1) { best = (index, similarity) }
             }
@@ -179,6 +187,7 @@ public enum FaceClusterer {
                 clusters.append(Cluster(personID: newID(), sum: vector, count: 1))
                 index = clusters.count - 1
             }
+            if differentFacesPerFrame { occupied.insert(clusters[index].personID) }
             assignments[clusters[index].personID, default: []].append(sighting.id)
         }
         return assignments

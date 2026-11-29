@@ -462,12 +462,11 @@ private struct PersonRow: View {
                 .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: 240)
                 .onSubmit { model.rename(person, to: name) }
-            Text("\(sightings.count) sighting\(sightings.count == 1 ? "" : "s")")
-                .font(.caption)
-                .foregroundStyle(.secondary)
             Spacer()
             if let first = sightings.first {
-                Button("Go to First") { player.seek(toSeconds: first.timeSeconds) }.controlSize(.small)
+                Button(asset.timecode(atFrame: asset.frameRate.frames(forSeconds: first.timeSeconds)).description) {
+                    player.seek(toSeconds: first.timeSeconds)
+                }.controlSize(.small).help("Go to first appearance")
             }
         }
         .onAppear { name = person.name ?? "" }

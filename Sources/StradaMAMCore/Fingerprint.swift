@@ -1,4 +1,21 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
+
+extension Asset {
+    /// Public identifier for this version of the source. Remote projects can take it home
+    /// without learning the studio path or the catalog's content fingerprint.
+    public var editorSourceRevision: String? {
+        #if canImport(CryptoKit)
+        guard let fingerprint, !fingerprint.isEmpty else { return nil }
+        let bytes = Data("\(id)\n\(fingerprint)".utf8)
+        return "sr1-" + SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        #else
+        return nil
+        #endif
+    }
+}
 
 /// Identifies a media file by its content rather than its name or location, so an original
 /// can be found again after it has been moved, renamed or copied to another volume.

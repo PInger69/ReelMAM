@@ -80,7 +80,7 @@ public struct IngestFilter: Sendable {
     public func accepts(path: String) -> Bool {
         let name = (path as NSString).lastPathComponent
         guard !Self.isIgnoredFileName(name),
-              FormatIdentity.importableExtensions.contains((name as NSString).pathExtension.lowercased()),
+              (FormatIdentity.isImage(name) || FormatIdentity.importableExtensions.contains((name as NSString).pathExtension.lowercased())),
               !isInsideIgnoredRoot(path) else { return false }
         return !(path as NSString).deletingLastPathComponent.split(separator: "/").contains { ignoredFolderNames.contains(String($0)) }
     }

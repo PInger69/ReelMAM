@@ -15,8 +15,18 @@ public struct EditorGrant: Codable, Identifiable, Hashable, Sendable, FetchableR
     public var expiresAt: Date?
     public var revokedAt: Date?
     public var lastSeenAt: Date?
-    /// The editor's initials, chosen at first sign-on and then locked. They identify the editor in the audit trail.
+    /// The editor's initials, locked at sign-on. They identify the editor in the audit trail.
     public var initials: String?
+
+    public var accountID: String? = nil
+    public var projectID: String?
+    public var projectRole: ProjectRole?
+    var originatingSessionID: String? = nil
+    var projectMembershipID: String? = nil
+    var resolvePanelLocal: Bool? = nil
+
+    var isAccountResolvePanel: Bool { originatingSessionID != nil }
+    var isLocalAccountResolvePanel: Bool { isAccountResolvePanel && resolvePanelLocal == true }
 
     /// Two to four letters or digits, upper-cased; nil if it is anything else.
     public static func normalizedInitials(_ raw: String) -> String? {
@@ -24,6 +34,14 @@ public struct EditorGrant: Codable, Identifiable, Hashable, Sendable, FetchableR
         guard (2...4).contains(value.count),
               value.unicodeScalars.allSatisfy({ ("A"..."Z").contains($0) || ("0"..."9").contains($0) }) else { return nil }
         return value
+    }
+
+    static func initials(from identity: String) -> String? {
+        let words = identity.folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+            .uppercased().split { !$0.isLetter && !$0.isNumber }
+        let firstLetters = String(words.compactMap(\.first).filter(\.isASCII).prefix(4))
+        let leadingLetters = String(words.joined().filter(\.isASCII).prefix(4))
+        return normalizedInitials(firstLetters) ?? normalizedInitials(leadingLetters)
     }
 
     public func isValid(at date: Date) -> Bool {
@@ -55,6 +73,22 @@ public final class GrantStore: Sendable {
         }
         migrator.registerMigration("v2-initials-and-audit") { db in
             try db.alter(table: "editorGrant") { t in t.add(column: "initials", .text) }
+        }
+        migrator.registerMigration("v3-project-invitations") { db in
+            try db.alter(table: "editorGrant") { t in
+                t.add(column: "projectID", .text)
+                t.add(column: "projectRole", .text)
+            }
+        }
+        migrator.registerMigration("v4-host-account-sessions") { db in
+            try db.alter(table: "editorGrant") { $0.add(column: "accountID", .text) }
+        }
+        migrator.registerMigration("v5-resolve-panel-sessions") { db in
+            try db.alter(table: "editorGrant") { table in
+                table.add(column: "originatingSessionID", .text)
+                table.add(column: "projectMembershipID", .text)
+                table.add(column: "resolvePanelLocal", .boolean)
+            }
         }
         try migrator.migrate(db)
     }
@@ -111,14 +145,38 @@ public final class GrantStore: Sendable {
     }
 
     /// Creates an editor and returns the one and only copy of their token.
-    public func invite(name: String, expiresAt: Date? = nil, now: Date = Date()) throws -> (grant: EditorGrant, token: String) {
+    public func invite(name: String, expiresAt: Date? = nil, now: Date = Date(), projectID: String? = nil, projectRole: ProjectRole? = nil, accountID: String? = nil, initials: String? = nil) throws -> (grant: EditorGrant, token: String) {
+        guard (projectID == nil) == (projectRole == nil) else { throw ProjectError.invalid }
         let token = Self.makeToken()
-        let grant = EditorGrant(id: newGrantID(), name: name, tokenHash: Self.hash(token),
-                                createdAt: now, expiresAt: expiresAt)
+        let grant = EditorGrant(id: newGrantID(), name: name, tokenHash: Self.hash(token), createdAt: now,
+                                expiresAt: expiresAt, initials: initials.flatMap(EditorGrant.normalizedInitials),
+                                accountID: accountID, projectID: projectID, projectRole: projectRole)
         try db.write { try grant.insert($0) }
         try audit?.append(AuditEvent(kind: .admin, grantID: grant.id, editor: name, method: "ADMIN", path: "invite",
                                      detail: expiresAt.map { "expires \($0)" }), at: now)
         return (grant, token)
+    }
+
+    func pairResolvePanel(session: EditorGrant, projectID: String, membershipID: String, local: Bool = false,
+                          now: Date = Date()) throws -> String? {
+        let token = Self.makeToken()
+        let grant = try db.write { db -> EditorGrant? in
+            guard let accountID = session.accountID, session.projectID == nil,
+                  let parent = try EditorGrant.fetchOne(db, key: session.id), parent.accountID == accountID,
+                  parent.projectID == nil, !parent.isAccountResolvePanel, parent.isValid(at: now) else { return nil }
+            let limit = now.addingTimeInterval(8 * 3600)
+            let expires = min(parent.expiresAt ?? limit, limit)
+            let panel = EditorGrant(id: newGrantID(), name: parent.name, tokenHash: Self.hash(token),
+                                    createdAt: now, expiresAt: expires, initials: session.initials,
+                                    accountID: accountID, projectID: projectID, projectRole: .editor,
+                                    originatingSessionID: parent.id, projectMembershipID: membershipID, resolvePanelLocal: local)
+            try panel.insert(db)
+            return panel
+        }
+        guard let grant else { return nil }
+        try audit?.append(AuditEvent(kind: .admin, grantID: grant.id, editor: grant.name, initials: grant.initials,
+                                     method: "ADMIN", path: "resolve-panel-paired", detail: projectID), at: now)
+        return token
     }
 
     /// The editor a token belongs to, if it is known, not revoked and not expired.
@@ -127,6 +185,11 @@ public final class GrantStore: Sendable {
         return try db.write { db in
             guard var grant = try EditorGrant.filter(Column("tokenHash") == hash).fetchOne(db),
                   grant.isValid(at: now) else { return nil }
+            if let parentID = grant.originatingSessionID {
+                guard let accountID = grant.accountID, let parent = try EditorGrant.fetchOne(db, key: parentID),
+                      parent.accountID == accountID, parent.projectID == nil, !parent.isAccountResolvePanel,
+                      parent.isValid(at: now) else { return nil }
+            }
             // One write a minute at most, however busy the editor's downloads are.
             if grant.lastSeenAt.map({ now.timeIntervalSince($0) > 60 }) ?? true {
                 grant.lastSeenAt = now

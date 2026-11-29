@@ -1,6 +1,7 @@
 import StradaMAMCore
 import StradaMAMMedia
 import SwiftUI
+import Combine
 
 /// The ingest window, laid out like a two-pane copy tool: sources on the left, the destination
 /// on the right, every clip found between them, and Scan and Copy in the toolbar.
@@ -23,6 +24,14 @@ struct IngestView: View {
             }
             Divider()
             FilterBar()
+            HStack {
+                Toggle("Show Videos", isOn: Bindable(model).showVideos)
+                Toggle("Show Audio", isOn: Bindable(model).showAudio)
+                Toggle("Show Images", isOn: Bindable(model).showImages)
+                Spacer()
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 4)
             Divider()
             ClipTable()
             Divider()
@@ -30,6 +39,8 @@ struct IngestView: View {
         }
         .toolbar {
             ToolbarItemGroup {
+                Button("S.A.M. Projects", systemImage:"rectangle.stack") { model.openProjects() }
+                    .help(model.isStationMode ? "Open S.A.M. Projects" : "Choose a S.A.M. project to ingest into")
                 Button {
                     Task { await model.scan() }
                 } label: {
@@ -49,15 +60,22 @@ struct IngestView: View {
                     Button {
                         model.copy()
                     } label: {
-                        Label(model.destination == nil ? "Make Proxies" : "Copy", systemImage: "arrow.right.doc.on.clipboard")
+                        Label(model.isStationMode || model.destination != nil ? "Copy" : "Make Proxies",
+                              systemImage: "arrow.right.doc.on.clipboard")
                     }
                     .disabled(!model.canCopy)
-                    .help(model.copyBlocker ?? "Copy the ticked clips, check each copy, then make proxies")
+                    .help(model.copyBlocker ?? (model.isStationMode
+                        ? "Verify the ingest and queue a copy to NEXIS SAM"
+                        : "Copy and catalog the selected media, then generate video proxies"))
                 }
             }
         }
         .toolbarRole(.editor)
         .labelStyle(.titleAndIcon)
+        .task { if model.isStationMode { model.refreshMirrorStatus() } }
+        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in
+            if model.isStationMode { model.refreshMirrorStatus() }
+        }
     }
 }
 
@@ -105,6 +123,7 @@ private struct SourceRow: View {
             Toggle("", isOn: Binding(get: { model.isTicked(source) }, set: { model.setTicked(source, $0) }))
                 .toggleStyle(.checkbox)
                 .labelsHidden()
+                .disabled(model.isStationMode && model.stationCamera(source) == nil)
             Image(systemName: icon)
                 .foregroundStyle(.secondary)
                 .frame(width: 18)
@@ -113,6 +132,22 @@ private struct SourceRow: View {
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
+            if model.station != nil {
+                Picker("Camera folder", selection: Binding(
+                    get: { model.stationCamera(source) },
+                    set: { model.assignStationCamera($0, to: source) }
+                )) {
+                    if source.kind != .device || IngestStation.Camera.phone(named: source.name) == nil {
+                        Text("Choose camera…").tag(IngestStation.Camera?.none)
+                    }
+                    ForEach(IngestStation.Camera.allCases.filter { source.kind != .device || $0.acceptsConnectedPhone }) { camera in
+                        Text(camera.rawValue).tag(Optional(camera))
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+            }
             if let link = source.link {
                 Label(link.label, systemImage: link.isBelowRecommended ? "exclamationmark.triangle.fill" : "bolt.horizontal.fill")
                     .font(.caption)
@@ -155,9 +190,33 @@ private struct SourceRow: View {
 private struct DestinationPane: View {
     @Environment(IngestModel.self) private var model
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if model.isStationMode {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Ingest station", systemImage: "externaldrive.connected.to.line.below").font(.headline)
+                if let station = model.station {
+                    Text(station.roots.map { URL(fileURLWithPath: $0.path).lastPathComponent }.joined(separator: " → "))
+                        .font(.callout.monospaced())
+                    Text("Verified batches mirror to NEXIS SAM.").font(.callout)
+                    if let status = model.stationMirrorStatus {
+                        Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                    }
+                } else {
+                    Text(model.copyBlocker ?? "The station configuration needs attention.")
+                        .foregroundStyle(.red)
+                }
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+        } else {
+            flexibleDestination
+        }
+    }
+
+    private var flexibleDestination: some View {
         @Bindable var model = model
-        VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 10) {
             Text("Destination").font(.headline)
             HStack {
                 Image(systemName: "externaldrive.connected.to.line.below").foregroundStyle(.secondary)
@@ -257,7 +316,8 @@ private struct FilterBar: View {
             Toggle(isOn: $model.filter.atDestination) {
                 Label("Already at Destination \(model.count(\.atDestination))", systemImage: "checkmark.circle")
             }
-            .help("Clips whose content is already in the destination. Ticking one makes its proxy without copying it again.")
+            .help(model.isStationMode ? "Clips already copied and verified on the ingest disks"
+                : "Clips whose content is already in the destination. Ticking one makes its proxy without copying it again.")
             Spacer()
             Button("Tick New") { model.chooseNew() }
             Button("Tick All") { model.chooseAllVisible() }
@@ -277,7 +337,8 @@ private struct ClipTable: View {
     @State private var sortOrder = [KeyPathComparator(\TransferItem.relativePath)]
 
     var body: some View {
-        let rows = model.visibleItems.sorted(using: sortOrder)
+        let sorted = model.visibleItems.sorted(using: sortOrder)
+        let rows = [MediaKind.video, .image, .audio].flatMap { kind in sorted.filter { $0.mediaKind == kind } }
         Table(rows, selection: $highlighted, sortOrder: $sortOrder) {
             TableColumn("") { item in
                 Toggle("", isOn: Binding(get: { model.chosen.contains(item.id) },
@@ -288,11 +349,11 @@ private struct ClipTable: View {
             }
             .width(22)
             TableColumn("Preview") { item in
-                ClipThumbnail(item: item)
+                ClipThumbnail(item: item, thumbnails: model.thumbnails)
             }
             .width(72)
             TableColumn("Name", value: \.relativePath) { item in
-                Label(item.relativePath, systemImage: "film")
+                Label(item.relativePath, systemImage: item.isImage ? "photo" : item.mediaKind == .audio ? "waveform" : "film")
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(item.sourcePath ?? item.name)
@@ -311,11 +372,11 @@ private struct ClipTable: View {
             }
             .width(min: 110, ideal: 170)
             TableColumn("Status") { item in
-                StatusCell(item: item, phase: model.phase(of: item), madeProxies: model.lastRunMadeProxies)
+                StatusCell(item: item, phase: model.phase(of: item), madeProxies: model.lastRunMadeProxies && item.mediaKind == .video)
             }
             .width(min: 160, ideal: 240)
             TableColumn("Copies to") { item in
-                Text(item.destinationPath.map(shortened) ?? "Stays where it is")
+                Text(model.copyDestinationLabel(item).map(shortened) ?? "Stays where it is")
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -361,13 +422,14 @@ private struct ClipTable: View {
 }
 
 private struct ClipThumbnail: View {
-    @Environment(IngestModel.self) private var model
     let item: TransferItem
+    // Table cells can be hosted outside the window’s SwiftUI environment.
+    let thumbnails: Thumbnails
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 3).fill(Color.black.opacity(0.85))
-            if let image = model.thumbnails.images[item.id] {
+            if let image = thumbnails.images[item.id] {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
@@ -377,7 +439,7 @@ private struct ClipThumbnail: View {
         }
         .frame(width: 64, height: 36)
         .clipShape(RoundedRectangle(cornerRadius: 3))
-        .onAppear { model.thumbnails.load(item) }
+        .onAppear { thumbnails.load(item) }
     }
 }
 
@@ -468,10 +530,11 @@ private struct StatusBar: View {
             Text(model.problems.first ?? "\(model.tickedSources.count) of \(model.sources.count) sources ticked.")
                 .foregroundStyle(model.problems.isEmpty ? Color.secondary : Color.red)
         } else {
-            if model.destination == nil {
+            if model.destination == nil && !model.isStationMode {
                 Text("\(model.chosen.count) of \(model.items.count) clips ticked · " + size(model.chosenItems.reduce(0) { $0 + $1.size }))
             } else {
-                Text("\(model.chosen.count) of \(model.items.count) clips ticked · " + size(model.chosenBytes) + " to copy")
+                let bytes = model.isStationMode ? model.chosenItems.reduce(0) { $0 + $1.size } : model.chosenBytes
+                Text("\(model.chosen.count) of \(model.items.count) clips ticked · " + size(bytes) + " to copy")
             }
             if model.destination == nil {
                 EmptyView()
@@ -511,6 +574,17 @@ private struct StatusBar: View {
             .foregroundStyle(failed == 0 ? Color.green : Color.orange)
         Text("\(progress?.done ?? 0) done" + (failed > 0 ? ", \(failed) failed. The failed clips are ticked: press Copy to try them again." : ". Every copy was read back and matches its source."))
         Spacer()
+        if let problem = model.problems.first {
+            Text(problem).foregroundStyle(.orange).lineLimit(1).help(problem)
+        }
+        if !model.batchAssetIDs.isEmpty && model.lastRunMadeProxies {
+            Menu("Export Proxies") {
+                ForEach(EditorTarget.allCases, id: \.self) { target in
+                    Button(target.displayName) { model.sendProxies(to: target) }
+                }
+            }
+            .fixedSize()
+        }
     }
 
     private func progressText(_ progress: TransferRunner.Progress?) -> String {

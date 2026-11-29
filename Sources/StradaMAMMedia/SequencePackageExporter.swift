@@ -7,6 +7,7 @@ import CryptoKit
 public enum PackageError: Error, LocalizedError, Equatable {
     case emptySequence
     case missingOriginals([String])
+    case missingEditorialProxies([String])
     case notEnoughSpace(needed: Int64, free: Int64)
     case copyDoesNotMatch(String)
     case cannotWrite(String)
@@ -15,7 +16,9 @@ public enum PackageError: Error, LocalizedError, Equatable {
         let size = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
         switch self {
         case .emptySequence:
-            return "The sequence has no cuts to package."
+            return "Add a clip to the rough cut first."
+        case .missingEditorialProxies(let names):
+            return "Make or reconnect an editorial proxy for each of these clips before handing off this cut.\n" + names.joined(separator: "\n")
         case .missingOriginals(let names):
             let shown = names.prefix(8).joined(separator: "\n")
             return "\(names.count) original\(names.count == 1 ? " is" : "s are") not reachable, so nothing was packaged. Reconnect the storage and try again:\n\(shown)"
@@ -25,6 +28,49 @@ public enum PackageError: Error, LocalizedError, Equatable {
             return "The copy of \(name) did not match the original when it was read back, so it was removed. The disk may be faulty."
         case .cannotWrite(let why):
             return "The package could not be written: \(why)"
+        }
+    }
+}
+
+extension MediaLibrary {
+    /// Delivers the saved cuts as an editable timeline and keeps its conform manifest beside it.
+    public func exportRoughCut(_ sequence: ResolvedSequence, to target: EditorTarget, into parent: URL,
+                               pathMappings: [PathMapping] = []) throws -> URL {
+        guard !sequence.cuts.isEmpty else { throw PackageError.emptySequence }
+        let assets = sequence.assets
+        let clips = editorClips(for: assets)
+        var paths: [String: String] = [:]
+        for clip in clips { paths[clip.asset.id] = clip.proxyPath }
+        let missing = assets.filter { paths[$0.id] == nil }
+        guard missing.isEmpty else { throw PackageError.missingEditorialProxies(missing.map(\.fileName)) }
+
+        let format: SequenceTimelineFormat = target == .premierePro ? .premiereXML : .fcpxml
+        let options = TimelineExportOptions(pathMappings: pathMappings, mediaPaths: paths)
+        let xml = EditorExport.timeline(sequence, format: format, options: options)
+        let manifest = EditorProxyManifest(clips: clips, pathMappings: pathMappings)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+
+        let fm = FileManager.default
+        let staging = parent.appendingPathComponent(".strada-" + UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: staging) }
+        let name = SequencePackageExporter.safeFileName(sequence.sequence.name)
+        let file = staging.appendingPathComponent(name).appendingPathExtension(format.fileExtension)
+        try xml.write(to: file, atomically: true, encoding: .utf8)
+        try encoder.encode(manifest).write(to: EditorProxyManifest.url(beside: file))
+
+        // Publish the pair together. A repeat handoff keeps the editor's earlier copy intact.
+        let base = "\(name) for \(target.displayName)"
+        var copy = 1
+        while true {
+            let folder = parent.appendingPathComponent(copy == 1 ? base : "\(base) (\(copy))", isDirectory: true)
+            do {
+                try fm.moveItem(at: staging, to: folder)
+                return folder.appendingPathComponent(file.lastPathComponent)
+            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                copy += 1
+            }
         }
     }
 }

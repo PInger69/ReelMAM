@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "StradaMAMMedia", targets: ["StradaMAMMedia"]),
         .library(name: "StradaMAMAI", targets: ["StradaMAMAI"]),
         .library(name: "StradaMAMRemote", targets: ["StradaMAMRemote"]),
+        .executable(name: "stradaxr-editor", targets: ["stradaxr-editor"]),
         .executable(name: "stradaxr-ingest", targets: ["stradaxr-ingest"]),
     ],
     dependencies: [
@@ -30,23 +31,25 @@ let package = Package(
         .target(
             name: "StradaMAMMedia",
             dependencies: ["StradaMAMCore"],
+            resources: [.copy("Resources/ResolvePreview.lua")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         // macOS only (Vision / Speech): transcription, faces, scene and text recognition.
         .target(
             name: "StradaMAMAI",
-            dependencies: ["StradaMAMCore"],
+            dependencies: ["StradaMAMCore", "StradaMAMMedia"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         // macOS only (Network.framework): the read-only proxy server editors connect to.
         .target(
             name: "StradaMAMRemote",
             dependencies: [
-                "StradaMAMCore",
+                "StradaMAMCore", "StradaMAMAI", "StradaMAMMedia",
                 .product(name: "GRDB", package: "GRDB.swift"),
             ],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        .executableTarget(name: "stradaxr-editor", dependencies: ["StradaMAMMedia", "StradaMAMCore"]),
         // The headless ingest client: watches folders, catalogues clips and renders proxies.
         .executableTarget(
             name: "stradaxr-ingest",
@@ -55,7 +58,7 @@ let package = Package(
         ),
         .testTarget(name: "StradaMAMCoreTests", dependencies: ["StradaMAMCore"]),
         .testTarget(name: "StradaMAMMediaTests", dependencies: ["StradaMAMMedia"]),
-        .testTarget(name: "StradaMAMRemoteTests", dependencies: ["StradaMAMRemote"]),
+        .testTarget(name: "StradaMAMRemoteTests", dependencies: ["StradaMAMRemote", "StradaMAMMedia"]),
         .testTarget(name: "StradaMAMAITests", dependencies: ["StradaMAMAI", "StradaMAMMedia"]),
     ]
 )

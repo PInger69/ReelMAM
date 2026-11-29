@@ -134,9 +134,9 @@ final class CutsModel {
         guard let catalog else { return nil }
         let taken = Set(sequences.map(\.name))
         var number = sequences.count + 1
-        while taken.contains("Sequence \(number)") { number += 1 }
+        while taken.contains("Rough Cut \(number)") { number += 1 }
         do {
-            let sequence = try catalog.createSequence(named: "Sequence \(number)")
+            let sequence = try catalog.createSequence(named: "Rough Cut \(number)")
             reload()
             open(id: sequence.id)
             return sequence
@@ -306,6 +306,23 @@ final class CutsModel {
     private func options() -> TimelineExportOptions {
         guard let app, app.editorIsOnAnotherComputer else { return TimelineExportOptions() }
         return TimelineExportOptions(pathMappings: app.pathMappings)
+    }
+
+    func handOff(to target: EditorTarget) {
+        guard let open, !open.cuts.isEmpty, let library = app?.library else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Save Handoff"
+        panel.message = "Choose where to save this cut for \(target.displayName). The editor needs access to the referenced proxies."
+        guard panel.runModal() == .OK, let parent = panel.url else { return }
+        do {
+            let timeline = try library.exportRoughCut(open, to: target, into: parent, pathMappings: options().pathMappings)
+            NSWorkspace.shared.activateFileViewerSelecting([timeline])
+        } catch {
+            app?.alert = error.localizedDescription
+        }
     }
 
     /// Writes the open sequence as a timeline file that links to the camera originals.

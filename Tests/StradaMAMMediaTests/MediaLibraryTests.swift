@@ -19,6 +19,26 @@ struct MediaLibraryTests {
         try FileManager.default.createDirectory(atPath: root + "/Volumes/RAID/Day 1", withIntermediateDirectories: true)
     }
 
+    @Test func audioOnlyMovAndWAVAreDiscoveredAndCataloguedWithoutPictureProxies() async throws {
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let catalog = try Catalog.inMemory()
+        let library = MediaLibrary(catalog: catalog, tools: tools, storageRoot: root, pipelines: [.software])
+        let folder = root + "/Volumes/RAID/Day 1"
+        let paths = ["field.WAV","mix.mov"].map { folder + "/" + $0 }
+        for path in paths {
+            try await tools.runOffPool(tools.ffmpeg, ["-v","error","-f","lavfi","-i","sine=duration=1","-c:a","pcm_s16le","-ac","2",path])
+        }
+        #expect(Set(MediaLibrary.mediaFiles(at: folder)) == Set(paths))
+        for path in paths {
+            let audio = try await library.importFile(at: path)
+            #expect(audio.mediaKind == .audio && audio.width == 0 && audio.audioChannels == 2)
+            #expect(abs(audio.durationSeconds - 1) < 0.05)
+            #expect(try catalog.asset(id: audio.id)?.mediaKind == .audio)
+        }
+        #expect(library.pathsNeedingProxies(among: paths, presets: [.remoteHEVC]).isEmpty)
+        #expect(try catalog.search("Audio").count == 2)
+    }
+
     /// A 2-second 29.97 DF test clip with timecode, reel name and stereo audio.
     private func makeSource(_ name: String, timecode: String = "01:00:00;00") async throws -> String {
         let path = root + "/Volumes/RAID/Day 1/" + name
@@ -35,6 +55,41 @@ struct MediaLibraryTests {
     private func makeLibrary() throws -> MediaLibrary {
         MediaLibrary(catalog: try Catalog.inMemory(), tools: tools, storageRoot: root + "/Library",
                      pipelines: [.software])
+    }
+
+    @Test func roughCutHandoffKeepsTrimsAndProxyIdentity() async throws {
+        let library = try makeLibrary()
+        let asset = try await library.importFile(at: try await makeSource("Interview.mov"))
+        let cut = try library.catalog.createSequence(named: "Opening")
+        for frames in [30...44, 3...8] {
+            try library.catalog.insertCut(inSequence: cut.id, assetID: asset.id,
+                                         inFrame: frames.lowerBound, outFrame: frames.upperBound)
+        }
+        let sequence = try #require(try library.catalog.resolvedSequence(id: cut.id))
+        let folder = URL(fileURLWithPath: root)
+        #expect(throws: PackageError.missingEditorialProxies([asset.fileName])) {
+            try library.exportRoughCut(sequence, to: .davinciResolve, into: folder)
+        }
+        let proxy = try await library.makeProxy(for: asset, preset: .h264_720)
+        let moved = root + "/Relocated.mov"
+        try FileManager.default.moveItem(atPath: asset.sourcePath, toPath: moved)
+        _ = try library.catalog.save(asset.relocated(to: moved))
+        for target in EditorTarget.allCases {
+            let url = try library.exportRoughCut(sequence, to: target, into: folder)
+            let xml = try String(contentsOf: url, encoding: .utf8)
+            let format: SequenceTimelineFormat = target == .premierePro ? .premiereXML : .fcpxml
+            let expected = EditorExport.timeline(sequence, format: format,
+                                                 options: TimelineExportOptions(mediaPaths: [asset.id: proxy.path]))
+            #expect(xml == expected)
+            let manifest = try JSONDecoder().decode(EditorProxyManifest.self, from: Data(contentsOf: EditorProxyManifest.url(beside: url)))
+            #expect(manifest.clips.map(\.assetID) == [asset.id])
+            let conformed = try #require(try library.relinkTimeline(text: xml, manifest: manifest))
+            #expect(conformed.document.references.map(\.path) == [proxy.path])
+            #expect(conformed.resolutions.first?.resolution.asset?.sourcePath == moved)
+            let next = try library.exportRoughCut(sequence, to: target, into: folder)
+            #expect(next != url)
+            #expect(try String(contentsOf: url, encoding: .utf8) == xml)
+        }
     }
 
     @Test func ingestReadsTechnicalMetadata() async throws {
@@ -58,6 +113,7 @@ struct MediaLibraryTests {
         let probe = try tools.probe(path: proxy.path)
         let seen = try #require(probe.asset(path: proxy.path))
         #expect(seen.videoCodec == "hevc")
+        #expect(probe.embeddedSourcePath == nil)
         #expect(seen.startTimecode.description == "01:00:00;00")
         #expect(seen.reelName == "A001")
         #expect(seen.audioChannels == 2 && seen.durationFrames == 60)
@@ -66,12 +122,48 @@ struct MediaLibraryTests {
     }
 
     #if os(macOS)
+    @Test func editorialDeliveryServesCleanHEVCAndCopiesLegacyPackets() async throws {
+        let library = try makeLibrary()
+        let asset = try await library.importFile(at: try await makeSource("HEVC.mov"))
+        let proxy = try await library.makeProxy(for: asset, preset: .remoteHEVC)
+        let provider = RemoteProxyRenderer(tools: tools, cacheRoot: root + "/Hosted", mode: .editorial)
+        func ready(_ record: ProxyRecord) async throws -> String {
+            for _ in 0..<200 {
+                switch provider.state(for: record, asset: asset) {
+                case .ready(let path): return path
+                case .failed(let message): throw MediaError.ffmpegFailed(message)
+                case .preparing: try await Task.sleep(nanoseconds: 50_000_000)
+                }
+            }
+            throw MediaError.ffmpegFailed("Delivery timed out")
+        }
+        let direct = try await ready(proxy)
+        #expect(direct == proxy.path)
+        #expect(library.editorClips(for: [asset]).first?.proxyPath == direct)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root + "/Hosted").isEmpty)
+        let legacyPath = root + "/legacy.mov"
+        try await tools.runOffPool(tools.ffmpeg, ["-loglevel", "error", "-y", "-i", direct, "-map", "0:v:0", "-map", "0:a?",
+            "-c", "copy", "-metadata", "\(ProxyMetadataKey.sourcePath)=\(asset.sourcePath)", "-movflags", "+use_metadata_tags", legacyPath])
+        var legacy = proxy
+        legacy.path = legacyPath
+        let sanitized = try await ready(legacy)
+        #expect(sanitized != legacyPath)
+        #expect(try tools.probe(path: sanitized).embeddedSourcePath == nil)
+        func streams(_ file: String) async throws -> Data {
+            try await tools.runOffPool(tools.ffmpeg, ["-loglevel", "error", "-i", file, "-map", "0:v:0", "-map", "0:a?", "-c",
+                "copy", "-f", "streamhash", "-hash", "sha256", "-"])
+        }
+        let before = try await streams(legacyPath)
+        let after = try await streams(sanitized)
+        #expect(!before.isEmpty && before == after)
+    }
+
     /// The marked copy: made in the background, checked against the source, no server paths inside.
     @Test func watermarkRendererMakesAVerifiedMarkedCopy() async throws {
         let library = try makeLibrary()
         let asset = try await library.importFile(at: try await makeSource("W001_C001.mov"))
         let proxy = try await library.makeProxy(for: asset, preset: .h264_720)
-        let renderer = WatermarkRenderer(tools: tools, cacheRoot: root + "/WM")
+        let renderer = RemoteProxyRenderer(tools: tools, cacheRoot: root + "/WM", mode: .watermarked)
 
         var state = renderer.state(for: proxy, asset: asset)
         for _ in 0..<200 where state == .preparing {
@@ -168,6 +260,35 @@ struct MediaLibraryTests {
         #expect(library.thumbnails(forAssetID: asset.id) == thumbs)
     }
 
+    @Test func nativePlaybackPrefersAnAvailableVerifiedProxy() throws {
+        let files = FileManager.default
+        defer { try? files.removeItem(atPath: root) }
+        let library = try makeLibrary()
+        let folder = URL(fileURLWithPath: root)
+        let original = folder.appendingPathComponent("Original.mov")
+        let goodFile = folder.appendingPathComponent("Verified.mov")
+        let goodLink = folder.appendingPathComponent("Linked proxy.mov")
+        let badFile = folder.appendingPathComponent("Mismatched.mov")
+        let directory = folder.appendingPathComponent("Directory.mov")
+        for file in [original, goodFile, badFile] { try Data([1]).write(to: file) }
+        try files.createSymbolicLink(at: goodLink, withDestinationURL: goodFile)
+        try files.createDirectory(at: directory, withIntermediateDirectories: false)
+        let asset = try library.catalog.save(Asset(sourcePath: original.path))
+        let date = Date(timeIntervalSince1970: 100)
+        let verified = ProxyRecord(assetID: asset.id, path: goodLink.path, preset: .remoteHEVC,
+                                   status: .ready, createdAt: date)
+        let unusable = ProxyRecord(assetID: asset.id, path: directory.path, preset: .remoteHEVC,
+                                   status: .ready, createdAt: date.addingTimeInterval(1))
+        var mismatched = ProxyRecord(assetID: asset.id, path: badFile.path, preset: .remoteHEVC,
+                                     status: .ready, createdAt: date.addingTimeInterval(2))
+        mismatched.mismatch = "Frame count differs from the source"
+        for proxy in [verified, unusable, mismatched] { try library.catalog.save(proxy) }
+
+        #expect(library.playablePath(for: asset) == goodLink.path)
+        try files.removeItem(at: goodFile)
+        #expect(library.playablePath(for: asset) == original.path)
+    }
+
     @Test func timelineCutOnProxiesRelinksToSources() async throws {
         let library = try makeLibrary()
         let asset = try await library.importFile(at: try await makeSource("A001_C003.mov"))
@@ -247,11 +368,11 @@ struct MediaLibraryTests {
             #expect(probe.embeddedAssetID == asset.id)
             let recalled = try await library.source(forFileAt: proxy.path)
             #expect(recalled.asset?.id == asset.id)
+            await #expect(throws: MediaError.isOwnProxy(assetID: asset.id)) {
+                try await library.importFile(at: proxy.path)
+            }
         }
         #expect(try await library.makeThumbnails(for: asset, count: 4).count == 4)
-        await #expect(throws: MediaError.isOwnProxy(assetID: asset.id)) {
-            try await library.importFile(at: library.naming.proxyPath(for: asset, root: library.proxyRoot))
-        }
     }
 
     /// A marked range becomes a file of its own: same picture and sound, timecode moved on.

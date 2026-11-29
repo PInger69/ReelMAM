@@ -7,45 +7,81 @@ struct StradaMAMApp: App {
     @State private var remote = RemoteSharingModel()
     @State private var ingest = ContinuousIngestModel()
     @State private var cuts = CutsModel()
+    @State private var checkingUpdates = false
+
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
-        WindowGroup("StradaXR A.I. MAM") {
-            ContentView()
+        WindowGroup("S.A.M.", id: "studio") {
+            StudioDesktopView()
                 .environment(model)
                 .environment(cuts)
+                .environment(remote)
                 .preferredColorScheme(.dark)
+                .onReceive(DistributedNotificationCenter.default().publisher(for: AppNames.catalogDidChange)) { _ in
+                    model.reload()
+                }
                 .task {
                     cuts.attach(model)
                     remote.attach(model)
                     ingest.attach(model)
+                    remote.runRequestedHostProjectBatch()
+                    await remote.showDesktop()
                 }
+                .task { await remote.watchForLocalOwnerWorkspaces() }
                 .frame(minWidth: 1000, minHeight: 640)
         }
         .defaultSize(width: 1560, height: 940)
         .commands {
-            CommandGroup(after: .newItem) {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    checkingUpdates = true
+                    Task { await AppUpdates.check(.studio); checkingUpdates = false }
+                }
+                .disabled(checkingUpdates)
+            }
+            CommandMenu("Studio") {
+                Button("Open in Browser") { Task { await remote.openStudioBrowser() } }
+                Button("Host Controls…") { openWindow(id: "host-controls") }
+                Divider()
+                Button("Reload Workspace") { NotificationCenter.default.post(name: .samReloadWorkspace, object: nil) }
+                    .keyboardShortcut("r", modifiers: .command)
+            }
+            CommandMenu("Host Library") {
+                Button("Open Host Controls…") { openWindow(id: "host-controls") }
+                Divider()
                 Menu("Generate Missing Proxies") {
                     ForEach(ProxyPreset.allCases, id: \.self) { preset in
                         Button(preset.displayName) { model.makeMissingProxies(preset: preset) }
                     }
                 }
-            }
-            CommandMenu("Editor") {
-                SendToEditorMenu()
-                    .environment(model)
-                Divider()
-                Button("Find Source for Proxy or Timeline…") { model.presentRecallPanel() }
-                Divider()
-                Button("New Sequence") { cuts.newSequence() }
-                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                Menu("Send Library Clips to Editor") { SendToEditorMenu().environment(model) }
+                Menu("Hand Off Library Rough Cut") { RoughCutHandoffMenu(cuts: cuts) }
+                    .disabled(cuts.open?.cuts.isEmpty != false)
+                Button("New Library Rough Cut") { openWindow(id: "host-controls"); cuts.newSequence() }
             }
             CommandGroup(replacing: .newItem) {
-                Button("Import Media…") { model.presentImportPanel() }
-                    .keyboardShortcut("i", modifiers: [.command, .shift])
-                Button("Find Source for Proxy or Timeline…") { model.presentRecallPanel() }
-                    .keyboardShortcut("r", modifiers: [.command, .shift])
-                Button("Locate Missing Originals…") { model.presentLocateMissingPanel() }
+                Button("New Project…") { Task { await remote.showDesktop(view: "new") } }
+                    .keyboardShortcut("n", modifiers: .command)
+                Button("Projects") { Task { await remote.showDesktop(view: "projects") } }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+                Divider()
+                Menu("Host Library Tools") {
+                    Button("Import Media…") { model.presentImportPanel() }
+                        .keyboardShortcut("i", modifiers: [.command, .shift])
+                    Button("Find Source for Proxy or Timeline…") { model.presentRecallPanel() }
+                        .keyboardShortcut("r", modifiers: [.command, .shift])
+                    Button("Locate Missing Originals…") { model.presentLocateMissingPanel() }
+                }
             }
+        }
+        Window("Host Controls", id: "host-controls") {
+            ContentView()
+                .environment(model)
+                .environment(cuts)
+                .environment(remote)
+                .preferredColorScheme(.dark)
+                .frame(minWidth: 1000, minHeight: 640)
         }
         Settings {
             TabView {
@@ -57,6 +93,8 @@ struct StradaMAMApp: App {
                     .tabItem { Label("Dialogue & Storage", systemImage: "waveform") }
                 WatchFoldersView()
                     .tabItem { Label("Watch Folders", systemImage: "folder.badge.gearshape") }
+                AccountSettingsView()
+                    .tabItem { Label("Accounts", systemImage: "person.badge.key") }
                 RemoteSharingView()
                     .tabItem { Label("Remote Sharing", systemImage: "network") }
             }
@@ -70,6 +108,7 @@ struct StradaMAMApp: App {
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("catalogLibraryFolder") private var catalogLibraryFolder = ""
 
     var body: some View {
         @Bindable var model = model
@@ -86,6 +125,26 @@ struct SettingsView: View {
                 }
             }
             .pickerStyle(.radioGroup)
+            Section("Ingest library") {
+                LabeledContent("Catalog on next launch", value: catalogLibraryFolder.isEmpty ? "Default local library" : catalogLibraryFolder)
+                Button("Choose Ingest Library…") {
+                    let panel = NSOpenPanel()
+                    panel.canChooseFiles = false
+                    panel.canChooseDirectories = true
+                    panel.prompt = "Choose"
+                    panel.message = "Choose the folder containing the Ingest Catalog.sqlite file, then relaunch MAM."
+                    guard panel.runModal() == .OK, let url = panel.url else { return }
+                    let catalog = url.appendingPathComponent("Catalog.sqlite")
+                    guard FileManager.default.fileExists(atPath: catalog.path) else {
+                        model.alert = "That folder has no Catalog.sqlite. Choose the library already used by StradaXR Ingest."
+                        return
+                    }
+                    catalogLibraryFolder = url.path
+                }
+                if !catalogLibraryFolder.isEmpty {
+                    Button("Use Default Local Library on Next Launch") { catalogLibraryFolder = "" }
+                }
+            }
             Section("Editors on other computers") {
                 Toggle("Write editor files with the other computer's paths", isOn: $model.editorIsOnAnotherComputer)
                 ForEach($model.pathMappings) { $mapping in

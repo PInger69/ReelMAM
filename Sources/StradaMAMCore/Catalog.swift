@@ -35,6 +35,14 @@ public final class Catalog: Sendable {
         try Self.migrator.migrate(db)
     }
 
+    /// Editor extensions read an existing library without creating or migrating it.
+    public init(readOnlyAt path: String) throws {
+        var configuration = Configuration()
+        configuration.readonly = true
+        configuration.busyMode = .timeout(5)
+        db = try DatabaseQueue(path: path, configuration: configuration)
+    }
+
     /// Catalogued clips with this content fingerprint, wherever they are.
     public func assets(withFingerprint fingerprint: String) throws -> [Asset] {
         try db.read { db in try Asset.filter(Column("fingerprint") == fingerprint).fetchAll(db) }
@@ -49,193 +57,38 @@ public final class Catalog: Sendable {
         try Catalog(queue: DatabaseQueue())
     }
 
-    private static var migrator: DatabaseMigrator {
-        var migrator = DatabaseMigrator()
-        migrator.registerMigration("v1") { db in
-            try db.create(table: "asset") { t in
-                t.column("id", .text).primaryKey()
-                t.column("sourcePath", .text).notNull().unique()
-                t.column("fileName", .text).notNull().indexed()
-                t.column("volumeName", .text)
-                t.column("fileSize", .integer).notNull()
-                t.column("bookmark", .blob)
-                t.column("decodePath", .text).notNull()
-                t.column("container", .text)
-                t.column("videoCodec", .text)
-                t.column("width", .integer).notNull()
-                t.column("height", .integer).notNull()
-                t.column("frameRateNum", .integer).notNull()
-                t.column("frameRateDen", .integer).notNull()
-                t.column("durationFrames", .integer).notNull()
-                t.column("startTimecodeFrames", .integer).notNull()
-                t.column("dropFrame", .boolean).notNull()
-                t.column("reelName", .text)
-                t.column("audioChannels", .integer).notNull()
-                t.column("colorSpace", .text)
-                t.column("capturedAt", .datetime)
-                t.column("importedAt", .datetime).notNull()
-                t.column("rating", .integer).notNull()
-                t.column("notes", .text).notNull()
-            }
-            try db.create(table: "proxy") { t in
-                t.column("id", .text).primaryKey()
-                t.column("assetID", .text).notNull().indexed().references("asset", onDelete: .cascade)
-                t.column("path", .text).notNull().unique()
-                t.column("fileName", .text).notNull().indexed()
-                t.column("preset", .text).notNull()
-                t.column("status", .text).notNull()
-                t.column("createdAt", .datetime).notNull()
-            }
-            try db.create(table: "marker") { t in
-                t.column("id", .text).primaryKey()
-                t.column("assetID", .text).notNull().indexed().references("asset", onDelete: .cascade)
-                t.column("inFrame", .integer).notNull()
-                t.column("outFrame", .integer)
-                t.column("name", .text).notNull()
-                t.column("note", .text).notNull()
-                t.column("color", .text).notNull()
-                t.column("createdAt", .datetime).notNull()
-            }
-            try db.create(table: "transcriptSegment") { t in
-                t.column("id", .text).primaryKey()
-                t.column("assetID", .text).notNull().indexed().references("asset", onDelete: .cascade)
-                t.column("startSeconds", .double).notNull()
-                t.column("endSeconds", .double).notNull()
-                t.column("text", .text).notNull()
-                t.column("speaker", .text)
-            }
-            try db.create(table: "sceneTag") { t in
-                t.column("id", .text).primaryKey()
-                t.column("assetID", .text).notNull().indexed().references("asset", onDelete: .cascade)
-                t.column("kind", .text).notNull()
-                t.column("label", .text).notNull().indexed()
-                t.column("confidence", .double).notNull()
-                t.column("startSeconds", .double).notNull()
-                t.column("endSeconds", .double).notNull()
-            }
-            try db.create(table: "person") { t in
-                t.column("id", .text).primaryKey()
-                t.column("name", .text)
-            }
-            try db.create(table: "faceSighting") { t in
-                t.column("id", .text).primaryKey()
-                t.column("assetID", .text).notNull().indexed().references("asset", onDelete: .cascade)
-                t.column("personID", .text).indexed().references("person", onDelete: .setNull)
-                t.column("timeSeconds", .double).notNull()
-                t.column("x", .double).notNull()
-                t.column("y", .double).notNull()
-                t.column("width", .double).notNull()
-                t.column("height", .double).notNull()
-                t.column("embedding", .blob).notNull()
-            }
-            // One FTS5 index over everything searchable. Rebuilt per asset on write.
+    // MARK: Assets
+
+    /// Keep one frame with the catalog so it can be browsed while the camera volume is offline.
+    public func savePoster(_ jpeg: Data, for asset: Asset) throws {
+        try db.write { db in
             try db.execute(sql: """
-                CREATE VIRTUAL TABLE searchIndex USING fts5(
-                    assetID UNINDEXED, kind UNINDEXED, time UNINDEXED, text,
-                    tokenize = 'unicode61 remove_diacritics 2'
-                )
-                """)
+                INSERT OR REPLACE INTO clipPoster(assetID,revision,jpeg,version)
+                SELECT id,COALESCE(fingerprint,'size:' || fileSize),?,lower(hex(randomblob(16))) FROM asset
+                WHERE id=? AND fingerprint IS ? AND fileSize=?
+                """, arguments: [jpeg, asset.id, asset.fingerprint, asset.fileSize])
         }
-        migrator.registerMigration("v2-picture-format") { db in
-            try db.alter(table: "asset") { t in
-                t.add(column: "formatName", .text).notNull().defaults(to: "")
-                t.add(column: "scan", .text).notNull().defaults(to: ScanType.unknown.rawValue)
-                t.add(column: "pixelAspectNum", .integer).notNull().defaults(to: 1)
-                t.add(column: "pixelAspectDen", .integer).notNull().defaults(to: 1)
-            }
-        }
-        migrator.registerMigration("v3-proxy-render-stats") { db in
-            try db.alter(table: "proxy") { t in
-                t.add(column: "pipeline", .text)
-                t.add(column: "speed", .double)
-            }
-        }
-        migrator.registerMigration("v4-proxy-verification") { db in
-            try db.alter(table: "proxy") { t in
-                t.add(column: "mismatch", .text)
-            }
-        }
-        migrator.registerMigration("v5-source-fingerprint") { db in
-            try db.alter(table: "asset") { t in
-                t.add(column: "fingerprint", .text)
-            }
-            try db.create(index: "asset_fingerprint", on: "asset", columns: ["fingerprint"])
-        }
-        migrator.registerMigration("v6-bins") { db in
-            try db.create(table: "bin") { t in
-                t.column("id", .text).primaryKey()
-                t.column("name", .text).notNull()
-                t.column("parentID", .text).indexed().references("bin", onDelete: .cascade)
-                t.column("smartQuery", .text)
-                t.column("sortIndex", .integer).notNull()
-                t.column("createdAt", .datetime).notNull()
-            }
-            try db.create(table: "binItem") { t in
-                t.column("binID", .text).notNull().references("bin", onDelete: .cascade)
-                t.column("assetID", .text).notNull().indexed().references("asset", onDelete: .cascade)
-                t.column("addedAt", .datetime).notNull()
-                t.primaryKey(["binID", "assetID"])
-            }
-        }
-        migrator.registerMigration("v7-editable-tags-and-scale") { db in
-            try db.alter(table: "sceneTag") { t in
-                t.add(column: "userEdited", .boolean).notNull().defaults(to: false)
-            }
-            try db.create(table: "labelRule") { t in
-                t.column("id", .text).primaryKey()
-                t.column("match", .text).notNull().unique()
-                t.column("action", .text).notNull()
-                t.column("replacement", .text).notNull().defaults(to: "")
-                t.column("isDefault", .boolean).notNull().defaults(to: false)
-            }
-            try db.create(table: "catalogSetting") { t in
-                t.column("key", .text).primaryKey()
-                t.column("value", .text).notNull()
-            }
-            // Indexes for a library of hundreds of thousands of clips.
-            try db.create(index: "asset_importedAt", on: "asset", columns: ["importedAt"])
-            try db.create(index: "asset_volumeName", on: "asset", columns: ["volumeName"])
-            try db.create(index: "asset_reelName", on: "asset", columns: ["reelName"])
-            try db.create(index: "proxy_status", on: "proxy", columns: ["status", "assetID"])
-            try db.create(index: "sceneTag_asset_kind", on: "sceneTag", columns: ["assetID", "kind"])
-        }
-        migrator.registerMigration("v8-sequences-and-looks") { db in
-            try db.create(table: "sequence") { t in
-                t.column("id", .text).primaryKey()
-                t.column("name", .text).notNull()
-                t.column("frameRateNum", .integer)
-                t.column("frameRateDen", .integer)
-                t.column("dropFrame", .boolean).notNull()
-                t.column("startTimecode", .text).notNull()
-                t.column("createdAt", .datetime).notNull()
-                t.column("modifiedAt", .datetime).notNull()
-            }
-            try db.create(table: "sequenceCut") { t in
-                t.column("id", .text).primaryKey()
-                t.column("sequenceID", .text).notNull().references("sequence", onDelete: .cascade)
-                t.column("assetID", .text).notNull().indexed().references("asset", onDelete: .cascade)
-                t.column("position", .integer).notNull()
-                t.column("inFrame", .integer).notNull()
-                t.column("outFrame", .integer).notNull()
-                t.column("note", .text).notNull()
-            }
-            try db.create(index: "sequenceCut_order", on: "sequenceCut", columns: ["sequenceID", "position"])
-            // The viewing look chosen for a clip. No row means "choose from the clip's metadata".
-            try db.create(table: "clipLook") { t in
-                t.column("assetID", .text).primaryKey().references("asset", onDelete: .cascade)
-                t.column("mode", .text).notNull()
-                t.column("conversion", .text)
-                t.column("lutPath", .text)
-            }
-        }
-        return migrator
     }
 
-    // MARK: Assets
+    public func poster(for id: String) throws -> Data? {
+        try db.read { db in
+            try Data.fetchOne(db, sql: """
+                SELECT p.jpeg FROM clipPoster p JOIN asset a ON a.id=p.assetID
+                WHERE a.id=? AND p.revision=COALESCE(a.fingerprint,'size:' || a.fileSize)
+                """, arguments: [id])
+        }
+    }
+
+    public func hasPoster(for asset: Asset) throws -> Bool {
+        try db.read { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM clipPoster WHERE assetID=? AND revision=?)",
+                arguments: [asset.id, asset.fingerprint ?? "size:\(asset.fileSize)"]) == true
+        }
+    }
 
     /// Inserts or updates an asset. Re-importing the same path keeps the existing ID.
     @discardableResult
-    public func save(_ asset: Asset) throws -> Asset {
+    public func save(_ asset: Asset, preservingReview: Bool = false, requiringID: String? = nil) throws -> Asset {
         try db.write { db in
             var asset = asset
             // The same path, or the same content at a new path, is the same clip: keep its
@@ -245,11 +98,25 @@ public final class Catalog: Sendable {
                 existing = try Asset.filter(Column("fingerprint") == fingerprint).fetchAll(db)
                     .first { !FileManager.default.fileExists(atPath: $0.sourcePath) }
             }
-            if let existing, existing.id != asset.id {
+            if let required = requiringID {
+                guard asset.id == required, existing == nil || existing?.id == required else { throw CocoaError(.fileWriteFileExists) }
+                if existing == nil, try Asset.fetchOne(db,key:required) != nil { throw CocoaError(.fileWriteFileExists) }
+            }
+            if let existing, existing.id != asset.id || preservingReview {
                 asset.id = existing.id
                 asset.importedAt = existing.importedAt
                 asset.rating = existing.rating
                 asset.notes = existing.notes
+            }
+            if let existing, let oldFingerprint = existing.fingerprint, let fingerprint = asset.fingerprint,
+               oldFingerprint != fingerprint {
+                try db.execute(sql: "UPDATE proxy SET status = ?, mismatch = ? WHERE assetID = ?",
+                               arguments: [ProxyStatus.failed.rawValue, "Original content changed", asset.id])
+                try db.execute(sql: """
+                    DELETE FROM transcriptSegment WHERE assetID=?
+                    AND EXISTS(SELECT 1 FROM projectDialogueReceipt WHERE assetID=?)
+                    """, arguments: [asset.id, asset.id])
+                try db.execute(sql: "DELETE FROM projectDialogueReceipt WHERE assetID=?", arguments: [asset.id])
             }
             try asset.save(db)
             try Self.reindex(db, assetID: asset.id)
@@ -278,11 +145,34 @@ public final class Catalog: Sendable {
         try db.write { try proxy.save($0) }
     }
 
+    /// A proxy render may finish after another process updated the original at the same path.
+    public func publish(_ proxy: ProxyRecord, for original: Asset, poster: Data? = nil) throws -> Bool {
+        let fileRevision = poster.flatMap { _ in Self.proxyPosterFileRevision(at: proxy.path) }
+        return try db.write { db in
+            guard let current = try Asset.fetchOne(db, key: original.id),
+                  current.fingerprint == original.fingerprint,
+                  current.fileSize == original.fileSize,
+                  current.fingerprint != nil || current.sourcePath == original.sourcePath else { return false }
+            try proxy.save(db)
+            if let poster, let fileRevision {
+                try Self.storeProxyPoster(db, poster, for: original, proxy: proxy, fileRevision: fileRevision)
+            }
+            return true
+        }
+    }
+
     public func assetIDsWithoutReadyProxy() throws -> Set<String> {
         try db.read {
             try String.fetchSet($0, sql: """
                 SELECT id FROM asset WHERE id NOT IN (SELECT assetID FROM proxy WHERE status = ?)
                 """, arguments: [ProxyStatus.ready.rawValue])
+        }
+    }
+
+    public func hasConflictingProxyPath(_ path: String, assetID: String) throws -> Bool {
+        try db.read { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM proxy WHERE path = ? AND assetID != ?)",
+                              arguments: [path, assetID]) ?? false
         }
     }
 
@@ -313,11 +203,21 @@ public final class Catalog: Sendable {
     // MARK: AI metadata
 
     public func replaceTranscript(assetID: String, with segments: [TranscriptSegment]) throws {
-        try db.write { db in
-            _ = try TranscriptSegment.filter(Column("assetID") == assetID).deleteAll(db)
-            for segment in segments { try segment.insert(db) }
-            try Self.reindex(db, assetID: assetID)
+        try db.write { db in try Self.replaceTranscript(db, assetID: assetID, with: segments) }
+    }
+
+    package static func replaceTranscript(_ db: Database, assetID: String, with segments: [TranscriptSegment]) throws {
+        let old = try TranscriptSegment.filter(Column("assetID") == assetID && Column("speakerPersonID") != nil).fetchAll(db)
+        let byStart = Dictionary(grouping: old, by: \.startSeconds)
+        _ = try TranscriptSegment.filter(Column("assetID") == assetID).deleteAll(db)
+        for var segment in segments {
+            if segment.speakerPersonID == nil && segment.speaker == nil {
+                let matches = byStart[segment.startSeconds]?.filter { $0.endSeconds == segment.endSeconds && $0.text == segment.text }
+                if matches?.count == 1 { segment.speakerPersonID = matches?.first?.speakerPersonID }
+            }
+            try segment.insert(db)
         }
+        try Self.reindex(db, assetID: assetID)
     }
 
     public func transcript(forAsset assetID: String) throws -> [TranscriptSegment] {
@@ -343,6 +243,7 @@ public final class Catalog: Sendable {
 
     public func replaceFaces(assetID: String, with sightings: [FaceSighting]) throws {
         try db.write { db in
+            try db.execute(sql: "DELETE FROM faceScan WHERE assetID = ?", arguments: [assetID])
             _ = try FaceSighting.filter(Column("assetID") == assetID).deleteAll(db)
             for sighting in sightings { try sighting.insert(db) }
         }
@@ -359,16 +260,20 @@ public final class Catalog: Sendable {
     /// A handful of already-grouped sightings for every person, enough to recognise them in a
     /// new clip without loading every face in the catalogue.
     public func faceReferences(perPerson limit: Int = 24) throws -> [FaceSighting] {
-        try db.read { db in
-            try FaceSighting.fetchAll(db, sql: """
-                SELECT * FROM faceSighting WHERE id IN (
-                    SELECT id FROM (
-                        SELECT id, ROW_NUMBER() OVER (PARTITION BY personID ORDER BY timeSeconds) AS n
-                        FROM faceSighting WHERE personID IS NOT NULL
-                    ) WHERE n <= ?
-                )
-                """, arguments: [limit])
-        }
+        try db.read { try Self.faceReferences($0, limit: limit) }
+    }
+
+    static func faceReferences(_ db: Database, limit: Int) throws -> [FaceSighting] {
+        try FaceSighting.fetchAll(db, sql: """
+            SELECT * FROM faceSighting WHERE id IN (
+                SELECT id FROM (
+                    SELECT id, ROW_NUMBER() OVER (PARTITION BY personID ORDER BY takeSample, timeSeconds, id) AS n
+                    FROM (SELECT id, personID, timeSeconds,
+                        ROW_NUMBER() OVER (PARTITION BY personID, assetID ORDER BY width*height DESC, timeSeconds, id) AS takeSample
+                        FROM faceSighting WHERE personID IS NOT NULL)
+                ) WHERE n <= ?
+            )
+            """, arguments: [limit])
     }
 
     public func people() throws -> [Person] {
@@ -387,10 +292,11 @@ public final class Catalog: Sendable {
         }
     }
 
-    public func rename(person: Person, to name: String) throws {
-        var person = person
-        person.name = name
-        try assign(sightingIDs: [], to: person)
+    public func rename(person: Person, to name: String, choice: FaceNameChoice = .ask) throws {
+        try db.write { db in
+            guard try Self.saveCastName(db, id: person.id, previous: person.name ?? "", name: name, choice: choice) != nil
+            else { throw CocoaError(.fileWriteFileExists, userInfo: [NSLocalizedDescriptionKey: "The cast entry changed. Reopen it and try again."]) }
+        }
     }
 
     // MARK: Library facets
@@ -415,23 +321,40 @@ public final class Catalog: Sendable {
 
     // MARK: Search
 
-    /// Full-text search across file names, notes, transcripts, tags, markers and named people.
-    /// Every word must match; the last word matches as a prefix so results update while typing.
     public func search(_ query: String, limit: Int = 200) throws -> [SearchHit] {
-        let tokens = query.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-        guard !tokens.isEmpty else { return [] }
-        let pattern = tokens.enumerated()
-            .map { index, token in "\"\(token)\"" + (index == tokens.count - 1 ? "*" : "") }
-            .joined(separator: " ")
+        try searchResults(query, limit: limit).hits
+    }
+
+    /// A saved cast name selects appearances. General text search still completes the final
+    /// word in dialogue and metadata, and matches complete words within multi-part cast names.
+    public func searchResults(_ query: String, limit: Int = 200) throws -> (castName: String?, hits: [SearchHit]) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return (nil, []) }
         return try db.read { db in
+            let collation = DatabaseCollation.caseInsensitiveCompare.name
+            if let name = try String.fetchOne(db, sql: "SELECT name FROM person WHERE name = ? COLLATE \(collation) ORDER BY id LIMIT 1",
+                                              arguments: [trimmed]) {
+                let rows = try Row.fetchAll(db, sql: """
+                    SELECT f.assetID, MIN(f.timeSeconds) AS time FROM faceSighting f JOIN person p ON p.id=f.personID
+                    WHERE p.name = ? COLLATE \(collation) GROUP BY f.assetID ORDER BY f.assetID LIMIT ?
+                    """, arguments: [name,limit])
+                return (name, rows.map { SearchHit(assetID: $0["assetID"], kind: .person, timeSeconds: $0["time"], snippet: name) })
+            }
+
+            let tokens = trimmed.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map { "\"" + String($0) + "\"" }
+            guard !tokens.isEmpty else { return (nil, []) }
+            let words = tokens.joined(separator: " ")
             let rows = try Row.fetchAll(db, sql: """
                 SELECT assetID, kind, time, snippet(searchIndex, 3, '', '', '…', 16) AS snippet
-                FROM searchIndex WHERE searchIndex MATCH ? ORDER BY rank LIMIT ?
-                """, arguments: [pattern, limit])
-            return rows.compactMap { row in
+                FROM searchIndex WHERE searchIndex MATCH ?
+                  AND (kind != 'person' OR rowid IN (SELECT rowid FROM searchIndex WHERE searchIndex MATCH ? AND kind='person'))
+                ORDER BY rank LIMIT ?
+                """, arguments: [words + "*", words, limit])
+            let hits: [SearchHit] = rows.compactMap { row in
                 guard let kind = SearchHit.Kind(rawValue: row["kind"]) else { return nil }
                 return SearchHit(assetID: row["assetID"], kind: kind, timeSeconds: row["time"], snippet: row["snippet"])
             }
+            return (nil, hits)
         }
     }
 
@@ -444,7 +367,7 @@ public final class Catalog: Sendable {
                            arguments: [assetID, kind.rawValue, time, text])
         }
         try add(.asset, nil, [asset.fileName, asset.reelName ?? "", asset.notes, asset.formatName,
-                              asset.pictureFormatName, asset.resolutionClass].joined(separator: " "))
+                              asset.pictureFormatName, asset.resolutionClass, asset.mediaKind.rawValue].joined(separator: " "))
         for segment in try TranscriptSegment.filter(Column("assetID") == assetID).fetchAll(db) {
             try add(.transcript, segment.startSeconds, segment.text)
         }
@@ -454,11 +377,14 @@ public final class Catalog: Sendable {
         for marker in try Marker.filter(Column("assetID") == assetID).fetchAll(db) {
             try add(.marker, asset.frameRate.seconds(forFrames: marker.inFrame), "\(marker.name) \(marker.note)")
         }
-        let people = try Row.fetchAll(db, sql: """
-            SELECT person.name AS name, MIN(faceSighting.timeSeconds) AS time
-            FROM faceSighting JOIN person ON person.id = faceSighting.personID
-            WHERE faceSighting.assetID = ? AND person.name IS NOT NULL GROUP BY person.id
+        try indexPeople(db, assetID: assetID)
+    }
+
+    static func indexPeople(_ db: Database, assetID: String) throws {
+        try db.execute(sql: """
+            INSERT INTO searchIndex (assetID, kind, time, text)
+            SELECT f.assetID, 'person', MIN(f.timeSeconds), p.name FROM faceSighting f
+            JOIN person p ON p.id = f.personID WHERE f.assetID = ? AND LENGTH(TRIM(p.name)) > 0 GROUP BY p.id
             """, arguments: [assetID])
-        for row in people { try add(.person, row["time"], row["name"]) }
     }
 }

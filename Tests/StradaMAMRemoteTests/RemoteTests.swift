@@ -6,6 +6,7 @@ import Security
 import GRDB
 import Testing
 @testable import StradaMAMCore
+import StradaMAMMedia
 @testable import StradaMAMRemote
 
 // MARK: Fixture
@@ -23,7 +24,7 @@ private struct Fixture {
     let proxyBytes: Data
     let token: String
 
-    init(proxyStatus: ProxyStatus = .ready, watermark: WatermarkPolicy = .off, auditPath: String? = nil) throws {
+    init(proxyStatus: ProxyStatus = .ready, preset: ProxyPreset = .h264_720, delivery: ProxyDeliveryPolicy = .off, auditPath: String? = nil) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("remote-\(UUID().uuidString)")
         let proxies = root.appendingPathComponent("Proxies/RAID/Day1")
         try FileManager.default.createDirectory(at: proxies, withIntermediateDirectories: true)
@@ -38,15 +39,16 @@ private struct Fixture {
                       reelName: "A001", audioChannels: 2)
         a.capturedAt = ISO8601DateFormatter().date(from: "2026-03-14T15:30:00Z")
         a.notes = "Hero walks in"
+        a.fingerprint = "90000000000-fixture"
         asset = try catalog.save(a)
-        proxy = ProxyRecord(assetID: asset.id, path: file.path, preset: .h264_720, status: proxyStatus)
+        proxy = ProxyRecord(assetID: asset.id, path: file.path, preset: preset, status: proxyStatus)
         try catalog.save(proxy)
         try catalog.replaceTranscript(assetID: asset.id, with: [
             TranscriptSegment(assetID: asset.id, startSeconds: 1, endSeconds: 3, text: "We leave at dawn")])
         audit = try AuditLog(path: auditPath, key: SymmetricKey(data: Data(repeating: 7, count: 32)))
         grants = try GrantStore(audit: audit)
         token = try grants.invite(name: "Maya (editor)").token
-        api = RemoteAPI(catalog: catalog, grants: grants, proxyRoots: [proxyRoot], watermark: watermark, audit: audit)
+        api = RemoteAPI(catalog: catalog, grants: grants, proxyRoots: [proxyRoot], delivery: delivery, audit: audit)
     }
 
     func get(_ path: String, query: [String: String] = [:], headers: [String: String] = [:],
@@ -85,13 +87,13 @@ private let decoder: JSONDecoder = {
 }()
 
 /// Stands in for the renderer: hands back whatever state a test sets.
-private final class FakeWatermarker: ProxyWatermarker, @unchecked Sendable {
+private final class FakeWatermarker: ProxyDeliveryProvider, @unchecked Sendable {
     private let lock = NSLock()
-    private var _state: WatermarkState = .preparing
+    private var _state: ProxyDeliveryState = .preparing
     private var _calls = 0
-    var state: WatermarkState { get { lock.lock(); defer { lock.unlock() }; return _state } set { lock.lock(); _state = newValue; lock.unlock() } }
+    var state: ProxyDeliveryState { get { lock.lock(); defer { lock.unlock() }; return _state } set { lock.lock(); _state = newValue; lock.unlock() } }
     var calls: Int { lock.lock(); defer { lock.unlock() }; return _calls }
-    func state(for proxy: ProxyRecord, asset: Asset) -> WatermarkState {
+    func state(for proxy: ProxyRecord, asset: Asset) -> ProxyDeliveryState {
         lock.lock(); defer { lock.unlock() }
         _calls += 1
         return _state
@@ -101,6 +103,17 @@ private final class FakeWatermarker: ProxyWatermarker, @unchecked Sendable {
 // MARK: HTTP parsing
 
 @Suite struct HTTPParsingTests {
+    @Test func requestLengthUsesTheRemainingKeepAliveBuffer() {
+        let simple = Data("GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n".utf8)
+        var buffer = Data(repeating: 0, count: 20_000)
+        buffer.append(simple)
+        buffer.removeFirst(20_000)
+        guard case .request(let request, let consumed) = HTTPRequestParser.parse(buffer) else {
+            Issue.record("A valid request after previous requests must parse"); return
+        }
+        #expect(request.path == "/healthz" && consumed == simple.count)
+    }
+
     @Test func parsesRequestAndQuery() {
         let raw = Data("GET /v1/assets?q=dawn%20light&limit=5 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer abc\r\nRange: bytes=0-9\r\n\r\n".utf8)
         guard case .request(let request, let used) = HTTPRequestParser.parse(raw) else { Issue.record("not parsed"); return }
@@ -195,6 +208,178 @@ private final class FakeWatermarker: ProxyWatermarker, @unchecked Sendable {
         #expect(f.get("/v1/proxies/\(f.proxy.id)").status == 401)
     }
 
+    @Test func namesAndSightingsAreScopedToReviewedStudioGroups() throws {
+        let f = try Fixture()
+        let sight = FaceSighting(assetID: f.asset.id, timeSeconds: 4, x: 0.2, y: 0.3, width: 0.1, height: 0.1,
+                                 embedding: FaceSighting.data(from: [1, 0]))
+        var later = sight; later.id = newID(); later.timeSeconds = 8
+        try f.catalog.replaceAndGroupFaces(assetID: f.asset.id, with: [later, sight])
+        let id = try #require(f.catalog.people().first?.id)
+        let assetPath = "/v1/assets/" + f.asset.id
+        func detail() throws -> RemoteAssetDetail { try decoder.decode(RemoteAssetDetail.self, from: body(f.get(assetPath))) }
+        let name = ["asset": f.asset.id, "person": id, "previous": "", "name": "Alex"]
+        #expect(try detail().cast?.isEmpty == true)
+        #expect(f.post("/v1/cast/name", query: name).status == 405)
+        #expect(f.post("/v1/cast/scan", query: ["asset": f.asset.id]).status == 405)
+        f.api.studioCast = StudioCast(verify: { _, _ in })
+        #expect(f.post("/v1/cast/name", query: name).status == 403)
+        #expect(f.post("/v1/me/initials", query: ["value":"QA"]).status == 200)
+        #expect(try detail().cast?.first?.box?.count == 4)
+        #expect(f.post("/v1/cast/name", query: name).status == 200)
+        #expect(f.post("/v1/cast/name", query: name).status == 409)
+        #expect(f.get("/v1/cast/name", query: name).status == 405)
+        f.api.studioCast = nil
+        let editor = try detail()
+        #expect(editor.cast?.count == 1 && editor.cast?.first?.seconds == 4)
+        #expect(editor.cast?.first?.name == "Alex" && editor.cast?.first?.box == nil)
+        let page = try decoder.decode(RemotePage.self, from: body(f.get("/v1/assets", query: ["q":"Alex"])))
+        #expect(page.castName == "Alex" && page.matches?[f.asset.id]?.snippet == "Alex")
+        #expect(page.matches?[f.asset.id]?.timeSeconds == 4)
+        #expect(!String(decoding: body(f.get(assetPath)), as: UTF8.self).contains("embedding"))
+        #expect(try f.catalog.nameFaceGroup(assetID: f.asset.id, personID: id, previous: "Alex", name: ""))
+        #expect(try f.catalog.search("Alex").isEmpty && detail().cast?.isEmpty == true)
+    }
+
+    @Test func liveFaceGalleryKeepsSeparatePeopleAndResumes() throws {
+        let f = try Fixture()
+        let root = RemoteAPI.canonical(f.proxyRoot)
+        let saved = try #require(try f.catalog.db.read { try ProxyRecord.fetchOne($0, key: f.proxy.id) })
+        let item = try #require(try IndexedProxy.resolve(saved, in: f.catalog, roots: [root]))
+        let revision = item.revision, asset = f.asset.id
+        try f.catalog.db.write { db in
+            try db.execute(sql: "INSERT INTO faceScan(assetID,proxyID,revision) VALUES (?,?,?)", arguments: [asset, f.proxy.id, revision])
+        }
+        let jpeg = Data([0xff, 0xd8, 0xff, 0xd9])
+        func face(_ x: Double) -> FaceSighting {
+            FaceSighting(assetID: asset, timeSeconds: 0, x: x, y: 0.2, width: 0.1, height: 0.1,
+                         embedding: FaceSighting.data(from: [1,0]))
+        }
+        // Even lookalikes visible in the very same frame get separate cards.
+        let portraits = [(face(0.1), jpeg), (face(0.7), jpeg)]
+        #expect(try f.catalog.publishFaces(portraits, assetID: asset, revision: revision, from: 0, to: 48, complete: false))
+        #expect(try !f.catalog.publishFaces(portraits, assetID: asset, revision: revision, from: 0, to: 48, complete: false))
+        let scanner = StudioCast(verify: { _, _ in })
+        let people = try scanner.people(catalog: f.catalog, roots: [root], named: false, offset: 0, limit: 1)
+        #expect(people.unknownCount == 2 && people.people.count == 1)
+        let first = try #require(people.people.first)
+        #expect(try scanner.portrait(first.portrait, catalog: f.catalog, roots: [root]) == jpeg)
+        #expect(try scanner.portrait(first.portrait, catalog: f.catalog, roots: []) == nil)
+        #expect(f.get("/v1/cast/people").status == 403)
+        #expect(f.get("/v1/cast/portrait", query: ["id":first.portrait]).status == 403)
+        #expect(try f.catalog.nameFaceGroup(assetID: asset, personID: first.person, previous: "", name: "Actor"))
+        #expect(try f.catalog.publishFaces([], assetID: asset, revision: revision, from: 48, to: 96, complete: true))
+        let final = try scanner.people(catalog: f.catalog, roots: [root], named: true, offset: 0, limit: 20)
+        #expect(final.people.first?.clipCount == 1)
+        #expect(final.unknownCount == 1 && final.namedCount == 1 && final.people.first?.name == "Actor")
+        var invalid = f.proxy; invalid.mismatch = "source changed"
+        try f.catalog.save(invalid)
+        #expect(try scanner.people(catalog: f.catalog, roots: [root], named: false, offset: 0, limit: 20).unknownCount == 0)
+        #expect(try scanner.portrait(first.portrait, catalog: f.catalog, roots: [root]) == nil)
+    }
+
+    @Test func correctingACastNamePreservesSamplesAndRespectsDistinctPeople() throws {
+        let f = try Fixture()
+        let scanner = StudioCast(verify: { _, _ in })
+        f.api.studioCast = scanner
+        #expect(f.post("/v1/me/initials", query: ["value":"QA"]).status == 200)
+        let root = RemoteAPI.canonical(f.proxyRoot)
+        let stored = try #require(try f.catalog.db.read { try ProxyRecord.fetchOne($0, key: f.proxy.id) })
+        let item = try #require(try IndexedProxy.resolve(stored, in: f.catalog, roots: [root]))
+        let asset = f.asset.id, jpeg = Data([0xff, 0xd8, 0xff, 0xd9])
+        try f.catalog.db.write { db in
+            try db.execute(sql: "INSERT INTO faceScan(assetID,proxyID,revision) VALUES (?,?,?)", arguments: [asset, f.proxy.id, item.revision])
+        }
+        let samples = [2.0, 7.0].enumerated().map { i, t in
+            (FaceSighting(assetID: asset, timeSeconds: t, x: 0.2, y: 0.2, width: 0.1, height: 0.1,
+                          embedding: FaceSighting.data(from: i == 0 ? [1,0] : [0,1])), jpeg)
+        }
+        #expect(try f.catalog.publishFaces(samples, assetID: asset, revision: item.revision, from: 0, to: 240, complete: true))
+        let people = try scanner.people(catalog: f.catalog, roots: [root], named: false, offset: 0, limit: 10).people
+        try #require(people.count == 2)
+        let original = people[0].person, extra = people[1].person
+        #expect(try f.catalog.nameFaceGroup(assetID: asset, personID: original, previous: "", name: "Greg"))
+        #expect(try f.catalog.nameFaceGroup(assetID: asset, personID: extra, previous: "", name: "Temporary"))
+        let correction = ["asset":asset, "person":extra, "previous":"Temporary", "name":"Greg"]
+        let conflict = f.post("/v1/cast/name", query: correction)
+        #expect(conflict.status == 409)
+        #expect(try decoder.decode([String:String].self, from: body(conflict))["existingPerson"] == original)
+        #expect(f.post("/v1/cast/name", query: correction.merging(["link":"stale"]) { _,r in r }).status == 409)
+        #expect(f.post("/v1/cast/name", query: correction.merging(["separate":"1"]) { _,r in r }).status == 200)
+        #expect(try f.catalog.people().filter { $0.name == "Greg" }.count == 2)
+        #expect(f.post("/v1/cast/name", query: correction.merging(["link":original]) { _,r in r }).status == 409)
+        #expect(try f.catalog.nameFaceGroup(assetID: asset, personID: extra, previous: "Greg", name: "Greg", choice: .samePerson(original)))
+        let final = try scanner.people(catalog: f.catalog, roots: [root], named: true, offset: 0, limit: 10)
+        #expect(final.people.count == 1 && final.people.first?.person == original && final.people.first?.clipCount == 1)
+        for (sight, image) in samples {
+            #expect(try scanner.portrait(sight.id, catalog: f.catalog, roots: [root]) == image)
+        }
+        let cast = try f.api.castSightings(assetID: asset, studio: false)
+        #expect(cast.count == 1 && cast.first?.seconds == 2)
+        #expect(try f.catalog.search("Temporary").isEmpty)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SAM_TEST_LEGACY_CAST_COPY"] != nil))
+    func upgradesExistingCastMembershipOnACatalogCopy() throws {
+        let url=try #require(ProcessInfo.processInfo.environment["SAM_TEST_LEGACY_CAST_COPY"])
+        let catalog=try Catalog(path:url)
+        try catalog.db.read { db in
+            let expected=try Int.fetchOne(db,sql:"SELECT COUNT(*) FROM (SELECT DISTINCT personID,assetID FROM faceSighting WHERE personID IS NOT NULL)")
+            let published=try Int.fetchOne(db,sql:"SELECT COUNT(*) FROM clipCast")
+            #expect(expected==published)
+            let discrepancies=try Int.fetchOne(db,sql:"""
+               SELECT COUNT(*) FROM (SELECT personID,assetID,MIN(timeSeconds) FROM faceSighting WHERE personID IS NOT NULL
+               GROUP BY personID,assetID EXCEPT SELECT personID,assetID,firstSeconds FROM clipCast)
+               """)
+            #expect(discrepancies==0)
+            #expect(try String.fetchOne(db,sql:"PRAGMA integrity_check")=="ok")
+            #expect(try Row.fetchAll(db,sql:"PRAGMA foreign_key_check").isEmpty)
+        }
+    }
+
+    @Test func castBinsIntersectPeopleBeforePagingAndRefineOnlySpokenLines() throws {
+        let f = try Fixture()
+        let g=Person(id:newID(),name:"Ghalia"), n=Person(id:newID(),name:"Neil")
+        let total=1201
+        try f.catalog.db.write { db in
+            try g.insert(db); try n.insert(db)
+            for i in 0..<total {
+                let a=Asset(sourcePath:"/unmounted/Take-\(i).mov")
+                try a.insert(db)
+                for (j,p) in [g,n].enumerated() {
+                    var face=FaceSighting(assetID:a.id,timeSeconds:Double(j*3),x:0,y:0,width:0.4,height:0.4,embedding:Data())
+                    face.personID=p.id;try face.insert(db)
+                    face.id=newID();face.timeSeconds+=0.5;try face.insert(db)
+                }
+                if i==total-1 { try TranscriptSegment(assetID:a.id,startSeconds:6,endSeconds:7,text:"An explosion",speaker:"Neil").insert(db) }
+            }
+            var face=FaceSighting(assetID:f.asset.id,timeSeconds:0,x:0,y:0,width:0.2,height:0.2,embedding:Data())
+            face.personID=g.id; try face.insert(db)
+            try TranscriptSegment(assetID:f.asset.id,startSeconds:0,endSeconds:3,text:"Explosion",speaker:"Neil").insert(db)
+        }
+        let all=["people":[g.id,n.id].joined(separator:",")]
+        #expect(f.anonymous("/v1/cast-bins").status==401)
+        #expect(f.get("/v1/cast-bins",query:all).status==428)
+        #expect(f.post("/v1/me/initials",query:["value":"QA"]).status==200)
+        func page(_ extra:[String:String]) throws -> CastBinPage {
+            try decoder.decode(CastBinPage.self,from:body(f.get("/v1/cast-bins",query:all.merging(extra){ _,r in r })))
+        }
+        let last=try page(["offset":"1200","limit":"48"])
+        #expect(last.total==total && last.items.count==1)
+        let found=try page(["spoken":"explosion","speaker":n.id])
+        #expect(found.total==1 && found.items.first?.seconds==6)
+        #expect(try page(["spoken":"explosion","speaker":g.id]).total==0)
+        #expect(try page(["spoken":"explos"]).total==0)
+        #expect(try page(["metadata":"take-1200"]).total==1)
+        #expect(f.post("/v1/cast-bins/save",query:all).status==405)
+        let saved=try #require(try f.catalog.saveCastBin(people:[g.id,n.id],name:"Both"))
+        #expect(try f.catalog.assetIDs(inBin:saved.id).count==total)
+        try f.catalog.db.write { db in
+            try db.execute(sql:"DELETE FROM faceSighting WHERE personID=? AND assetID=?",arguments:[n.id,found.items[0].id])
+        }
+        #expect(try page(["spoken":"explosion"]).total==0)
+        #expect(try f.catalog.assetIDs(inBin:saved.id).count==total-1)
+    }
+
     @Test func readOnly() throws {
         let f = try Fixture()
         for method in ["POST", "PUT", "DELETE", "PATCH"] {
@@ -220,6 +405,13 @@ private final class FakeWatermarker: ProxyWatermarker, @unchecked Sendable {
         #expect(item.fileName == "A001_C003.mov" && item.reelName == "A001" && item.startTimecode == "01:00:00:00")
         #expect(item.proxy?.bytes == 1_000_000 && item.proxy?.preset == "h264_720")
         let text = String(decoding: body(response), as: UTF8.self)
+        let revision = try #require(item.sourceRevision)
+        #expect(revision == f.asset.editorSourceRevision && !text.contains("90000000000-fixture"))
+        let preview = f.get("/v1/proxies/\(f.proxy.id)", headers: ["range": "bytes=0-7"])
+        #expect(preview.header("X-Strada-Source-Revision") == revision && preview.header("X-Strada-Asset") == item.id)
+        var updated = f.asset
+        updated.fingerprint = "90000000000-updated"
+        #expect(updated.editorSourceRevision != revision)
         #expect(!text.contains("/Volumes") && !text.contains("sourcePath") && !text.contains("bookmark"))
         let detail = String(decoding: body(f.get("/v1/assets/\(f.asset.id)")), as: UTF8.self)
         #expect(!detail.contains("/Volumes") && detail.contains("We leave at dawn"))
@@ -442,7 +634,7 @@ private final class FakeWatermarker: ProxyWatermarker, @unchecked Sendable {
 
     @Test func onlyTheMarkedCopyIsEverServed() throws {
         let fake = FakeWatermarker()
-        let f = try Fixture(watermark: .required(fake))
+        let f = try Fixture(delivery: .required(fake))
         let path = "/v1/proxies/\(f.proxy.id)"
         #expect(f.get(path).status == 428)
         #expect(fake.calls == 0)
@@ -474,7 +666,7 @@ private final class FakeWatermarker: ProxyWatermarker, @unchecked Sendable {
     }
 
     @Test func requiredPolicyWithoutAnInitialsLockServesNothing() throws {
-        let f = try Fixture(watermark: .required(FakeWatermarker()))
+        let f = try Fixture(delivery: .required(FakeWatermarker()))
         #expect(f.get("/v1/proxies/\(f.proxy.id)").status == 428)
         #expect(f.get("/v1/proxies/\(f.proxy.id)", headers: ["range": "bytes=0-9"]).status == 428)
     }
@@ -783,7 +975,50 @@ private func makeSelfSignedIdentity() throws -> (SecIdentity, SecCertificate) {
     private func makeHub(_ fake: FakeWatermarker = FakeWatermarker()) throws -> (RemoteHub, Fixture, String) {
         let f = try Fixture()
         let dir = NSTemporaryDirectory() + "hub-\(UUID().uuidString)"
-        return (try RemoteHub(directory: dir, catalog: f.catalog, watermarker: fake), f, dir)
+        return (try RemoteHub(directory: dir, catalog: f.catalog, provider: fake), f, dir)
+    }
+
+    @Test @MainActor func studioBrowserStartsWithMacAccountInitialsAndHonorsRequiredSignIn() async throws {
+        let (hub, f, directory) = try makeHub()
+        defer {
+            hub.resetStudioBrowser()
+            try? FileManager.default.removeItem(atPath: directory)
+            try? FileManager.default.removeItem(at: f.root)
+        }
+        let launch = try await hub.studioBrowserURL(proxyRoot: f.proxyRoot)
+        let token = try #require(launch.fragment)
+        #expect(launch.host == "localhost" && launch.path == "/join")
+        let expected = EditorGrant.initials(from: NSFullUserName()) ?? EditorGrant.initials(from: NSUserName()) ?? "SO"
+        let start = URL(string: "/v1/session", relativeTo: launch)!.absoluteString
+        var signIn = request(start, token: token, method: "POST")
+        signIn.setValue("1", forHTTPHeaderField: "X-StradaXR")
+        let (data, response) = try await session().data(for: signIn)
+        #expect((response as? HTTPURLResponse)?.statusCode == 200)
+        let profile = try decoder.decode(RemoteMe.self, from: data)
+        #expect(profile.initials == expected && profile.name == "Studio browser")
+        let workstation = try await hub.localOwnerWorkspaceLink(proxyRoot: f.proxyRoot, preferredPort: 0)
+        let workstationToken = try #require(workstation.fragment)
+        #expect(workstation.host == "localhost" && workstation.port == launch.port && workstationToken != token)
+        var workstationRequest = request(start, token: workstationToken, method: "POST")
+        workstationRequest.setValue("1", forHTTPHeaderField: "X-StradaXR")
+        let (workstationData, workstationResponse) = try await session().data(for: workstationRequest)
+        #expect((workstationResponse as? HTTPURLResponse)?.statusCode == 200)
+        #expect(try decoder.decode(RemoteMe.self, from: workstationData).name == "Studio owner workstation")
+        #expect(try hub.editors().isEmpty)
+
+        let legacy = try hub.grants.invite(name: "Shared invite")
+        hub.requireAccountSignIn = true
+        await #expect(throws: URLError(.userAuthenticationRequired)) {
+            try await hub.localOwnerWorkspaceLink(proxyRoot: f.proxyRoot, preferredPort: 0)
+        }
+        let gated = try await hub.studioBrowserURL(proxyRoot: f.proxyRoot)
+        #expect(gated.fragment == nil && gated.path == "/")
+        let me = URL(string: "/v1/me", relativeTo: gated)!.absoluteString
+        let (_, anonymous) = try await session().data(for: request(me, token: nil))
+        #expect((anonymous as? HTTPURLResponse)?.statusCode == 401)
+        let (_, shared) = try await session().data(for: request(me, token: legacy.token))
+        #expect((shared as? HTTPURLResponse)?.statusCode == 403)
+        #expect(try hub.editors().map(\.id) == [legacy.grant.id])
     }
 
     @Test func invitesAnEditorWhoCanThenSignIn() async throws {
@@ -871,27 +1106,23 @@ private func makeSelfSignedIdentity() throws -> (SecIdentity, SecCertificate) {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["STRADAXR_DEMO"] != nil))
     func serveASampleLibrary() async throws {
         let seconds = Double(ProcessInfo.processInfo.environment["STRADAXR_DEMO"] ?? "") ?? 300
-        let f = try Fixture(watermark: .off)
-        // A real, playable HEVC proxy (testsrc2 with a mark-style box in the lower-left quarter).
+        let f = try Fixture(preset: .remoteHEVC)
+        // A playable HEVC file with the same catalog and delivery path as a studio proxy.
         let clip = f.root.appendingPathComponent("Proxies/RAID/Day1/A001_C003.mov")
         let ffmpeg = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].first { FileManager.default.isExecutableFile(atPath: $0) }
         let tools = try #require(ffmpeg)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tools)
         p.arguments = ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24:duration=30",
-                       "-f", "lavfi", "-i", "sine=frequency=330:duration=30", "-vf", "drawtext=text=x:fontsize=1,format=yuv420p",
+                       "-f", "lavfi", "-i", "sine=frequency=330:duration=30", "-pix_fmt", "yuv420p",
                        "-c:v", "libx265", "-preset", "veryfast", "-tag:v", "hvc1", "-c:a", "aac", "-timecode", "01:00:00:00", clip.path]
-        // drawtext may be missing in this FFmpeg build; retry without it.
-        try? p.run(); p.waitUntilExit()
-        if p.terminationStatus != 0 {
-            let q = Process()
-            q.executableURL = URL(fileURLWithPath: tools)
-            q.arguments = ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24:duration=30",
-                           "-f", "lavfi", "-i", "sine=frequency=330:duration=30", "-pix_fmt", "yuv420p",
-                           "-c:v", "libx265", "-preset", "veryfast", "-tag:v", "hvc1", "-c:a", "aac", "-timecode", "01:00:00:00", clip.path]
-            try q.run(); q.waitUntilExit()
+        try p.run(); p.waitUntilExit()
+        try #require(p.terminationStatus == 0)
+        if let output = ProcessInfo.processInfo.environment["STRADAXR_DEMO_MEDIA_FILE"] {
+            try clip.path.write(toFile: output, atomically: true, encoding: .utf8)
         }
         var a = f.asset
+        a.frameRateNum = 24; a.frameRateDen = 1; a.audioChannels = 1
         a.durationFrames = 720; a.width = 3840; a.height = 2160; a.formatName = "Apple ProRes 422 HQ"
         _ = try f.catalog.save(a)
         try f.catalog.replaceTranscript(assetID: a.id, with: [
@@ -909,16 +1140,15 @@ private func makeSelfSignedIdentity() throws -> (SecIdentity, SecCertificate) {
         let day1 = Bin(name: "Day 1"), valley = Bin(name: "Valley", parentID: day1.id)
         try f.catalog.save(day1); try f.catalog.save(valley)
         try f.catalog.add(assetIDs: [a.id], toBin: day1.id)
-        let fake = FakeWatermarker()
-        fake.state = .ready(path: clip.path)
-        let api = RemoteAPI(catalog: f.catalog, grants: f.grants, proxyRoots: [f.proxyRoot], watermark: .required(fake), audit: f.audit)
-        let server = RemoteServer(api: api, port: 8787)
-        let port = try await server.start()
-        let link = InviteLink(host: "127.0.0.1:\(port)", token: f.token)
-        try "http://127.0.0.1:\(port)/join#\(f.token)\n".write(toFile: ProcessInfo.processInfo.environment["STRADAXR_DEMO_LINK"] ?? "/tmp/stradaxr-demo-link.txt", atomically: true, encoding: .utf8)
-        _ = link
+        let mediaTools = try #require(FFmpegTools.locate())
+        let provider = RemoteProxyRenderer(tools: mediaTools, cacheRoot: f.root.appendingPathComponent("Delivery").path, mode: .editorial)
+        let hub = try RemoteHub(directory: f.root.appendingPathComponent("Host").path, catalog: f.catalog, provider: provider)
+        let config = RemoteConfig(transport: .tunnel, publicHost: "localhost", port: 0, proxyRoots: [f.proxyRoot], certificatePassphrase: "")
+        let running = try await hub.start(config)
+        defer { hub.stop() }
+        let (_, link) = try hub.invite(name: "Pilot editor", expiresInDays: 1, config: config)
+        try "http://127.0.0.1:\(running.port)/join#\(link.token)\n".write(toFile: ProcessInfo.processInfo.environment["STRADAXR_DEMO_LINK"] ?? "/tmp/stradaxr-demo-link.txt", atomically: true, encoding: .utf8)
         try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-        server.stop()
     }
 }
 #endif

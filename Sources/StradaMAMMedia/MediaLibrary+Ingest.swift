@@ -10,6 +10,20 @@ extension MediaLibrary {
         return records.contains {
             $0.preset == preset && $0.status == .ready && $0.mismatch == nil
                 && FileManager.default.fileExists(atPath: $0.path)
+                && (try? catalog.hasConflictingProxyPath($0.path, assetID: asset.id)) == false
+        }
+    }
+
+    public func editorClips(for assets: [Asset]) -> [EditorClip] {
+        assets.filter { $0.mediaKind == .video }.map { asset in
+            let records = (try? catalog.proxies(forAsset: asset.id)) ?? []
+            let proxy = records.first {
+                $0.status == .ready && $0.mismatch == nil
+                    && FileManager.default.fileExists(atPath: $0.path)
+                    && (try? catalog.hasConflictingProxyPath($0.path, assetID: asset.id)) == false
+            }
+            return EditorClip(asset: asset, proxyPath: proxy?.path,
+                              markers: (try? catalog.markers(forAsset: asset.id)) ?? [])
         }
     }
 
@@ -21,7 +35,7 @@ extension MediaLibrary {
         let have = (try? catalog.verifiedProxyKeys()) ?? []
         guard let assets = try? catalog.allAssets() else { return [] }
         return assets.filter { asset in
-            wanted.contains(asset.sourcePath) && asset.decodePath.canRender
+            wanted.contains(asset.sourcePath) && asset.mediaKind == .video && asset.decodePath.canRender
                 && presets.contains { !have.contains(asset.id + "|" + $0.rawValue) }
         }.map(\.sourcePath)
     }
@@ -76,6 +90,11 @@ public struct LibraryIngestWorker: IngestWorker {
     }
 
     public func process(path: String, report: @escaping @Sendable (String, Double?) -> Void) async throws -> IngestOutcome {
+        let asset = try await catalogOriginal(at: path, report: report)
+        return try await renderProxies(for: asset, report: report)
+    }
+
+    public func catalogOriginal(at path: String, report: @escaping @Sendable (String, Double?) -> Void) async throws -> Asset {
         report("Importing", nil)
         let asset: Asset
         do {
@@ -83,12 +102,16 @@ public struct LibraryIngestWorker: IngestWorker {
         } catch MediaError.isOwnProxy {
             throw IngestSkipped("One of this app's own proxies.")
         }
-        if library.thumbnails(forAssetID: asset.id).isEmpty {
+        if asset.mediaKind != .audio, library.thumbnails(forAssetID: asset.id).isEmpty {
             report("Making thumbnails", nil)
             _ = try? await library.makeThumbnails(for: asset)
         }
+        return asset
+    }
+
+    public func renderProxies(for asset: Asset, report: @escaping @Sendable (String, Double?) -> Void) async throws -> IngestOutcome {
         let wanted = presets()
-        guard !wanted.isEmpty else { return IngestOutcome(assetID: asset.id) }
+        guard asset.mediaKind == .video, !wanted.isEmpty else { return IngestOutcome(assetID: asset.id) }
         guard asset.decodePath.canRender else {
             return IngestOutcome(assetID: asset.id, note: "Catalogued; \(asset.formatName) cannot be rendered into a proxy here.")
         }

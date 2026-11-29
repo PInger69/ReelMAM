@@ -1,6 +1,7 @@
 // Apple platforms only: this code is built on CryptoKit, Network and Security.
 #if canImport(CryptoKit) && canImport(Network)
 import Foundation
+import Network
 import StradaMAMCore
 
 /// How editors reach this Mac.
@@ -84,9 +85,19 @@ public struct RemoteRunning: Equatable, Sendable {
 public final class RemoteHub: @unchecked Sendable {
     public let grants: GrantStore
     public let audit: AuditLog
+    public let visual: VisualSearchService
+    private let studioCast: StudioCast?
     private let catalog: Catalog
+    private let posterBackfill = ProjectPosterBackfill()
+    private let verifyPosterProxy: VisualSearchService.ProxyCheck?
     private let directory: String
-    private let watermarker: ProxyWatermarker
+    let projects: StudioProjects
+    public var accountService: HostAccountService?
+    public var requireAccountSignIn = false
+    public var chooseProjectFolder: (@Sendable (String) -> URL?)?
+    public var chooseProjectFolders: (@Sendable () -> [URL]?)?
+    public var projectInviteHost: (@Sendable () -> String)?
+    private let provider: ProxyDeliveryProvider
     private var server: RemoteServer?
     private var challengeServer: RemoteServer?
     private let responder = ChallengeResponder()
@@ -104,15 +115,145 @@ public final class RemoteHub: @unchecked Sendable {
 
     /// `directory` keeps the editors, the audit log, its key and the certificate. The audit log
     /// and its key are separate files on purpose: the key is what makes the log tamper-evident.
-    public init(directory: String, catalog: Catalog, watermarker: ProxyWatermarker) throws {
+    public init(directory: String, catalog: Catalog, provider: ProxyDeliveryProvider,
+                workerEndpoint: ComfyWorkerEndpoint = .local,
+                verifyVisualProxy: VisualSearchService.ProxyCheck? = nil,
+                automaticTranscription: Bool = false) throws {
         self.directory = directory
         self.catalog = catalog
-        self.watermarker = watermarker
+        verifyPosterProxy = verifyVisualProxy
+        let worker = VisualSearchService(catalog: catalog, verify: verifyVisualProxy, endpoint: workerEndpoint)
+        visual = worker
+        studioCast = verifyVisualProxy.map { StudioCast(verify: $0, facePrints: worker.facePrints) }
+        self.provider = provider
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
+        projects = try StudioProjects(directory: URL(fileURLWithPath: directory).appendingPathComponent("Projects"),
+                                      studio: catalog, automaticTranscription: automaticTranscription)
         let key = try AuditLog.loadOrCreateKey(at: directory + "/audit.key")
         audit = try AuditLog(path: directory + "/audit.sqlite", key: key)
         grants = try GrantStore(path: directory + "/editors.sqlite", audit: audit)
+    }
+
+    // The local browser has its own grants. Opening it never enables the public listener.
+    @MainActor private var studioBrowser: (root: String, server: RemoteServer, url: URL, expires: Date,
+                                           bootstrapsStudio: Bool, grants: GrantStore)?
+
+    @MainActor public func resetStudioBrowser() {
+        studioBrowser?.server.stop()
+        studioBrowser = nil
+    }
+
+    @discardableResult public func indexPendingFaces(proxyRoot: String) async throws -> Bool {
+        guard let studioCast else { return false }
+        let root = RemoteAPI.canonical(proxyRoot)
+        let advancedProjects = try await projects.indexPendingFaces(using: studioCast, fallbackRoot: root)
+        let advancedStudio = try await studioCast.indexPending(catalog: catalog, roots: [root])
+        return advancedProjects || advancedStudio
+    }
+
+    func startHostProjectFaces(projectID: String, expectedName: String, proxyRoot: String) throws -> Bool {
+        let project = try projects.project(projectID)
+        guard let studioCast, project.name == expectedName, project.managedPreviewRoot == proxyRoot else {
+            throw ProjectError.invalid
+        }
+        let scoped = projects.faceScanner(for: projectID, using: studioCast)
+        let roots = project.proxyRoots(ingest: ProjectIngestService(), fallback: []).map(RemoteAPI.canonical)
+        try projects.enableFaceIndexing(projectID)
+        return scoped.startProject(catalog: try projects.catalog(projectID), roots: roots)
+    }
+
+    public func indexPendingPosters(proxyRoot: String) async throws -> Bool {
+        try await posterBackfill.run(studio: catalog, projects: projects, proxyRoot: proxyRoot, verify: verifyPosterProxy)
+    }
+
+    public func indexVisualCatalogs(proxyRoot: String) throws -> (message: String, moreWork: Bool) {
+        let fallback = [proxyRoot]
+        let ingest = ProjectIngestService()
+        let batchLimit = 8
+        var progress = try visual.indexPass(proxyRoots: fallback, maxBatches: batchLimit)
+        for project in try projects.projects() {
+            try Task.checkCancellation()
+            do {
+                let scoped = visual.inCatalog(try projects.catalog(project.id))
+                let next = try scoped.indexPass(proxyRoots: project.proxyRoots(ingest: ingest, fallback: fallback),
+                                                maxBatches: batchLimit)
+                progress.indexed += next.indexed
+                progress.failed += next.failed
+                progress.moreWork = progress.moreWork || next.moreWork
+            } catch let error as ComfyEmbeddingClient.Failure {
+                throw error
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                progress.failed += 1
+            }
+        }
+        return (progress.message, progress.moreWork)
+    }
+
+    @MainActor public func studioBrowserURL(proxyRoot: String, preferredPort: UInt16 = 0) async throws -> URL {
+        let bootstrapsStudio = !requireAccountSignIn && accountService == nil
+        if let local = studioBrowser, local.root == proxyRoot, local.expires > Date(),
+           local.bootstrapsStudio == bootstrapsStudio { return local.url }
+        let grants = bootstrapsStudio ? try GrantStore(audit: audit) : self.grants
+        let expires = Date().addingTimeInterval(86_400)
+        let token: String?
+        if bootstrapsStudio {
+            let initials = EditorGrant.initials(from: NSFullUserName()) ?? EditorGrant.initials(from: NSUserName()) ?? "SO"
+            token = try grants.invite(name: "Studio browser", expiresAt: expires, initials: initials).token
+        } else {
+            token = nil
+        }
+        let api = RemoteAPI(catalog: catalog, grants: grants, proxyRoots: [proxyRoot],
+                            delivery: .required(provider), audit: audit, visual: visual)
+        api.accountService = accountService
+        api.requireAccountSignIn = requireAccountSignIn
+        api.studioCast = studioCast
+        api.projects = projects
+        api.canPairResolvePanel = bootstrapsStudio
+        api.hasLocalAccountResolvePanelListener = accountService != nil
+        api.projectOwner = ProjectAdministration(grants: self.grants, choose: chooseProjectFolder, inviteHost: projectInviteHost, chooseMany: chooseProjectFolders)
+        let handler: RemoteServer.Handler = { request, peer in
+            let name = request.headers["host"]?.split(separator: ":").first
+            guard name == "localhost" else { return .error(403, "local studio host only") }
+            return api.handle(request, peer: peer)
+        }
+        var local = RemoteServer(handler: handler, port: preferredPort, loopbackOnly: true)
+        let port: UInt16
+        do {
+            port = try await local.start()
+        } catch NWError.posix(.EADDRINUSE) where preferredPort != 0 {
+            local.stop()
+            local = RemoteServer(handler: handler, loopbackOnly: true)
+            port = try await local.start()
+        }
+        var parts = URLComponents()
+        parts.scheme = "http"
+        parts.host = "localhost"
+        parts.port = Int(port)
+        parts.path = bootstrapsStudio ? "/join" : "/"
+        parts.fragment = token
+        guard let url = parts.url else { local.stop(); throw URLError(.badURL) }
+        studioBrowser?.server.stop()
+        studioBrowser = (proxyRoot, local, url, expires, bootstrapsStudio, grants)
+        return url
+    }
+
+    /// Issue an independent owner session to a caller already authenticated as the macOS host user.
+    /// The existing localhost listener and account-mode checks also apply to this session.
+    @MainActor public func localOwnerWorkspaceLink(proxyRoot: String, preferredPort: UInt16) async throws -> URL {
+        guard !requireAccountSignIn, accountService == nil else { throw URLError(.userAuthenticationRequired) }
+        let workspace = try await studioBrowserURL(proxyRoot: proxyRoot, preferredPort: preferredPort)
+        guard let local = studioBrowser, local.bootstrapsStudio,
+              var parts = URLComponents(url: workspace, resolvingAgainstBaseURL: false)
+        else { throw URLError(.userAuthenticationRequired) }
+        let initials = EditorGrant.initials(from: NSFullUserName()) ?? EditorGrant.initials(from: NSUserName()) ?? "SO"
+        let grant = try local.grants.invite(name: "Studio owner workstation", expiresAt: Date().addingTimeInterval(8 * 3600), initials: initials)
+        parts.queryItems = [URLQueryItem(name: "view", value: "projects")]
+        parts.fragment = grant.token
+        guard let url = parts.url else { throw URLError(.badURL) }
+        return url
     }
 
     // MARK: Server
@@ -147,9 +288,14 @@ public final class RemoteHub: @unchecked Sendable {
             }
         }
         let api = RemoteAPI(catalog: catalog, grants: grants, proxyRoots: config.proxyRoots,
-                            watermark: .required(watermarker), audit: audit)
+                            delivery: .required(provider), audit: audit, visual: visual)
         // Every mode is reached over HTTPS by editors, so the browser's cookie is HTTPS-only.
+        api.projects = projects
+        api.accountService = accountService
+        api.requireAccountSignIn = requireAccountSignIn
         api.cookieSecure = true
+        let publicAddress = config.publicHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        api.resolvePanelHTTPSOrigin = URL(string: "https://" + publicAddress)
         let server = RemoteServer(api: api, port: config.port, loopbackOnly: config.transport.loopbackOnly,
                                   identity: identity?.identity, certificateChain: identity?.chain ?? [],
                                   forwardedForHeader: config.transport == .tunnel ? "cf-connecting-ip" : nil)

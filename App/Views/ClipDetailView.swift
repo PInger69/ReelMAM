@@ -23,15 +23,17 @@ struct ClipDetailView: View {
         VSplitView {
             VStack(spacing: 0) {
                 viewer
-                ScrubBar(player: player, thumbnails: model.thumbnails(for: asset),
-                         markers: data.markers, shots: data.tags.filter { $0.kind == .shot })
-                    .frame(height: 46)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                TransportBar(asset: asset, player: player)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                if let sequence = cuts.open { OpenSequenceBar(sequence: sequence) }
+                if !asset.isImage {
+                    ScrubBar(player: player, thumbnails: model.thumbnails(for: asset),
+                             markers: data.markers, shots: data.tags.filter { $0.kind == .shot })
+                        .frame(height: 46)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                    TransportBar(asset: asset, player: player)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                    if let sequence = cuts.open { OpenSequenceBar(sequence: sequence) }
+                }
             }
             .background(Color.black.opacity(0.35))
             .frame(minHeight: 320)
@@ -78,7 +80,13 @@ struct ClipDetailView: View {
     @ViewBuilder private var viewer: some View {
         ZStack {
             Color.black
-            if player.hasMedia {
+            if asset.isImage {
+                if let thumbnail = model.thumbnails(for: asset).first, let image = NSImage(contentsOfFile: thumbnail) {
+                    Image(nsImage: image).resizable().scaledToFit()
+                } else {
+                    ContentUnavailableView("Image preview unavailable", systemImage: "photo")
+                }
+            } else if player.hasMedia {
                 PlayerSurface(player: player.player)
             } else {
                 ContentUnavailableView {
@@ -102,6 +110,7 @@ struct ClipDetailView: View {
             tags: (try? catalog.tags(forAsset: asset.id)) ?? [],
             faces: (try? catalog.faces(forAsset: asset.id)) ?? [],
             proxies: (try? catalog.proxies(forAsset: asset.id)) ?? [])
+        guard !asset.isImage else { return }
         player.load(path: model.library?.playablePath(for: asset), frameRate: asset.frameRate,
                     durationFrames: asset.durationFrames)
         applyLook()
@@ -338,6 +347,6 @@ struct TransportBar: View {
 
     private var addHelp: String {
         let what = player.inFrame == nil && player.outFrame == nil ? "the whole clip" : "the marked range"
-        return "Add \(what) to \(cuts.open.map { "“\($0.sequence.name)”" } ?? "a new sequence") (E)"
+        return "Add \(what) to \(cuts.open.map { "“\($0.sequence.name)”" } ?? "a new rough cut") (E)"
     }
 }

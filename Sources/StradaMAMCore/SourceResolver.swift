@@ -24,7 +24,7 @@ public struct MediaClue: Hashable, Sendable {
 
 public enum SourceResolution: Hashable, Sendable {
     public enum Evidence: String, Sendable {
-        case embeddedID, proxyPath, sourcePath, proxyFileName, fileName, reelName
+        case embeddedID, exportManifest, proxyPath, sourcePath, proxyFileName, fileName, reelName
     }
     case found(Asset, Evidence)
     /// Several sources share the name and nothing else narrowed it down.
@@ -59,8 +59,13 @@ public struct SourceResolver: Sendable {
                 return .found(asset, .embeddedID)
             }
             if let path = clue.path {
-                if let proxy = try ProxyRecord.filter(Column("path") == path).fetchOne(db),
-                   let asset = try Asset.fetchOne(db, key: proxy.assetID) {
+                let records = try ProxyRecord.filter(Column("path") == path).fetchAll(db)
+                let owners = Set(records.map(\.assetID))
+                if owners.count > 1 {
+                    return .ambiguous(try owners.sorted().compactMap { try Asset.fetchOne(db, key: $0) })
+                }
+                if records.contains(where: { $0.mismatch == "Original content changed" }) { return .notFound }
+                if let id = owners.first, let asset = try Asset.fetchOne(db, key: id) {
                     return .found(asset, .proxyPath)
                 }
                 if let asset = try Asset.filter(Column("sourcePath") == path).fetchOne(db) {

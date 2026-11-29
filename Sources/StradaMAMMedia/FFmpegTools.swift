@@ -56,7 +56,7 @@ public struct FFmpegTools: Sendable {
     /// Waiting for a pipe's end-of-file can block for ever when another process launched at
     /// the same moment inherits the pipe, which is what stalled concurrent runs on macOS.
     @discardableResult
-    func run(_ executable: String, _ arguments: [String],
+    func run(_ executable: String, _ arguments: [String], standardInput: FileHandle = .nullDevice,
              onOutputLine: (@Sendable (String) -> Void)? = nil) throws -> Data {
         let fm = FileManager.default
         let base = NSTemporaryDirectory() + "stradamam-run-" + UUID().uuidString
@@ -75,7 +75,7 @@ public struct FFmpegTools: Sendable {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
+        process.standardInput = standardInput
         process.standardError = errorFile
         var linePipe: Pipe?
         if let onOutputLine {
@@ -115,16 +115,23 @@ public struct FFmpegTools: Sendable {
     /// own, so the pool is never held up. A pool with every thread waiting on a tool stalls
     /// everything else that needs it, such as a server answering a request.
     @discardableResult
-    func runOffPool(_ executable: String, _ arguments: [String]) async throws -> Data {
+    package func runOffPool(_ executable: String, _ arguments: [String], standardInput: FileHandle = .nullDevice,
+                            qos: DispatchQoS.QoSClass = .userInitiated) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(with: Result { try self.run(executable, arguments) })
+            DispatchQueue.global(qos: qos).async {
+                continuation.resume(with: Result { try self.run(executable, arguments, standardInput: standardInput) })
             }
         }
     }
 
     public func probe(path: String) throws -> FFProbeResult {
         try FFProbeResult(json: run(ffprobe, FFProbeResult.arguments + [path]))
+    }
+
+    /// Inspect an uploaded self-contained QuickTime proxy in the MOV demuxer.
+    public func probeIngestProxy(path: String) throws -> FFProbeResult {
+        try FFProbeResult(json:run(ffprobe, FFProbeResult.arguments + ["-protocol_whitelist","file","-f","mov",
+                                                                         "-enable_drefs","0",path]))
     }
 
     /// Renders a proxy. Writes to a temporary name and moves into place only on success,

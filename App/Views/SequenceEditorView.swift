@@ -3,6 +3,25 @@ import StradaMAMCore
 import StradaMAMMedia
 import SwiftUI
 
+struct RoughCutHandoffMenu: View {
+    let cuts: CutsModel
+
+    var body: some View {
+        ForEach(EditorTarget.allCases, id: \.self) { target in
+            Button(target.displayName + "…") { cuts.handOff(to: target) }
+        }
+        Divider()
+        Menu("Finishing with Originals") {
+            ForEach(SequenceTimelineFormat.allCases, id: \.self) { format in
+                Button(format.displayName + "…") { cuts.exportTimeline(format) }
+            }
+            Divider()
+            Button("Package with Camera Originals…") { cuts.exportPackage() }
+                .disabled(cuts.packageProgress != nil)
+        }
+    }
+}
+
 /// The cut screen. Three ways to work, none of which needs in and out points:
 /// hold Keep while a clip plays; pick sentences from the clip's words; and arrange the result as a
 /// storyboard of picture cards. Timecode and frame controls sit behind the Fine tune switch.
@@ -70,19 +89,12 @@ struct SequenceEditorView: View {
                 }
                 .help("Show log footage with normal contrast and colour. The files are not changed.")
                 Menu {
-                    Section("Timeline, linked to the camera originals") {
-                        ForEach(SequenceTimelineFormat.allCases, id: \.self) { format in
-                            Button(format.displayName + "…") { cuts.exportTimeline(format) }
-                        }
-                    }
-                    Section("For a full editor") {
-                        Button("Package with Camera Originals…") { cuts.exportPackage() }
-                            .disabled(cuts.packageProgress != nil)
-                    }
+                    RoughCutHandoffMenu(cuts: cuts)
                 } label: {
-                    Label("Export", systemImage: "square.and.arrow.up")
+                    Label("Hand Off Rough Cut", systemImage: "paperplane.fill")
+                        .labelStyle(.titleAndIcon)
                 }
-                .help("Send this cut to Final Cut Pro, DaVinci Resolve or Premiere Pro")
+                .help("Save an editable timeline linked to the proxies in this cut")
                 .disabled(sequence.cuts.isEmpty)
                 Button("Done") { cuts.showsEditor = false }
                     .help("Go back to the clip view. The cut is saved as you go.")

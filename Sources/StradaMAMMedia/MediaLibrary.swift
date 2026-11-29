@@ -1,4 +1,10 @@
 import Foundation
+#if canImport(ImageIO)
+import ImageIO
+#endif
+#if os(macOS)
+import QuickLookThumbnailing
+#endif
 import StradaMAMCore
 
 /// Ingest, proxy generation and source recall — the operations the app drives.
@@ -51,22 +57,67 @@ public struct MediaLibrary: Sendable {
         var vendorHint: String?
     }
 
+    private static func hasNominalClock(_ rate: FrameRate) -> Bool {
+        rate.denominator == 1 || (rate.denominator == 1001 && [24000, 30000, 48000, 60000, 120000].contains(rate.numerator))
+    }
+
+    private static func isHEVCWithShortSampleTiming(_ asset: Asset) -> Bool {
+        asset.container?.lowercased() == "mov" && asset.videoCodec == "hevc" && !hasNominalClock(asset.frameRate)
+            && asset.startTimecodeFrames == 0 && !asset.dropFrame
+    }
+
+    package static func needsContainerTimingProbe(_ asset: Asset) -> Bool {
+        asset.videoCodec == "prores_raw" || isHEVCWithShortSampleTiming(asset)
+    }
+
+    package static func applyContainerTiming(to asset: Asset, from probe: FFProbeResult) -> Asset {
+        guard needsContainerTimingProbe(asset), let stream = probe.videoStream,
+              let nominal = stream.r_frame_rate.flatMap(FrameRate.init(string:)),
+              let frames = stream.nb_frames.flatMap(Int.init), frames > 0 else { return asset }
+        if asset.videoCodec == "prores_raw" {
+            guard stream.codec_name == "prores_raw" || ["aprn", "aprh"].contains(stream.codec_tag_string ?? "") else { return asset }
+        } else {
+            guard stream.codec_name == "hevc", probe.timecodeString == nil, hasNominalClock(nominal),
+                  let duration = stream.duration.flatMap(Double.init), duration.isFinite, duration > 0,
+                  abs(duration * nominal.fps - Double(frames)) <= 1 else { return asset }
+        }
+        // minFrameDuration reports the shortest MOV sample, which can vary by one clock tick.
+        // Use the container's nominal clock and exact sample count while keeping the native camera tags.
+        var updated = asset
+        updated.frameRateNum = nominal.numerator
+        updated.frameRateDen = nominal.denominator
+        updated.durationFrames = frames
+        if let code = probe.timecodeString.flatMap({ Timecode($0, rate: nominal) }) {
+            updated.startTimecodeFrames = code.frames
+            updated.dropFrame = code.dropFrame
+        }
+        return updated
+    }
+
     /// Reads a file's technical metadata natively where possible, otherwise through FFmpeg.
     private func probe(path: String) async -> ProbeResult {
         #if os(macOS)
         if NativeMedia.canOpen(path: path), let native = try? await NativeMedia.probe(path: path) {
+            var asset = native.asset
             var embeddedID = native.embeddedAssetID
             // Proxies written by FFmpeg store the ID where only FFmpeg's reader finds it.
-            if embeddedID == nil, let tools {
-                embeddedID = try? await Self.offload { try tools.probe(path: path).embeddedAssetID }
+            if (embeddedID == nil || Self.needsContainerTimingProbe(asset)), let tools,
+               let ff = try? await Self.offload({ try tools.probe(path: path) }) {
+                embeddedID = embeddedID ?? ff.embeddedAssetID
+                // Some QuickTime files expose embedded artwork as a picture track.
+                if let probed = ff.mediaAsset(path: path), probed.mediaKind != asset.mediaKind {
+                    asset = probed
+                } else {
+                    asset = Self.applyContainerTiming(to: asset, from: ff)
+                }
             }
-            return ProbeResult(asset: native.asset, embeddedAssetID: embeddedID)
+            return ProbeResult(asset: asset, embeddedAssetID: embeddedID)
         }
         #endif
         guard let tools, let probe = try? await Self.offload({ try tools.probe(path: path) }) else {
             return ProbeResult()
         }
-        return ProbeResult(asset: probe.asset(path: path), embeddedAssetID: probe.embeddedAssetID,
+        return ProbeResult(asset: probe.mediaAsset(path: path), embeddedAssetID: probe.embeddedAssetID,
                            vendorHint: probe.vendorHint)
     }
 
@@ -86,7 +137,7 @@ public struct MediaLibrary: Sendable {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return [] }
         func isMedia(_ p: String) -> Bool {
-            FormatIdentity.importableExtensions.contains((p as NSString).pathExtension.lowercased())
+            FormatIdentity.isImage(p) || FormatIdentity.importableExtensions.contains((p as NSString).pathExtension.lowercased())
         }
         guard isDirectory.boolValue else { return isMedia(path) ? [path] : [] }
         guard let enumerator = FileManager.default.enumerator(atPath: path) else { return [] }
@@ -108,13 +159,28 @@ public struct MediaLibrary: Sendable {
     public func importFile(at path: String) async throws -> Asset {
         let ext = (path as NSString).pathExtension
         let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.int64Value ?? 0
+        #if canImport(ImageIO)
+        if FormatIdentity.isImage(path) {
+            guard let image = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [String: Any] else {
+                throw MediaError.noVideoStream(path)
+            }
+            var asset = Asset(sourcePath: path, fileSize: size, decodePath: .avFoundation, container: ext.lowercased(),
+                              width: properties[kCGImagePropertyPixelWidth as String] as? Int ?? 0,
+                              height: properties[kCGImagePropertyPixelHeight as String] as? Int ?? 0,
+                              formatName: ext.uppercased() + " image")
+            asset.detectedMediaKind = .image
+            asset.fingerprint = SourceFingerprint.compute(path: path)
+            return try catalog.save(asset)
+        }
+        #endif
         let probed = await probe(path: path)
         if let id = probed.embeddedAssetID { throw MediaError.isOwnProxy(assetID: id) }
         let fingerprint = SourceFingerprint.compute(path: path)
         if var asset = probed.asset {
             if asset.fileSize == 0 { asset.fileSize = size }
             asset.fingerprint = fingerprint
-            return try catalog.save(asset)
+            return try catalog.save(SonyMXFMetadata.enriched(asset))
         }
         // The container could not be read at all, or exposes no picture stream.
         guard FormatIdentity.importableExtensions.contains(ext.lowercased()) else { throw MediaError.noVideoStream(path) }
@@ -122,7 +188,8 @@ public struct MediaLibrary: Sendable {
         var asset = Asset(sourcePath: path, fileSize: size, decodePath: identity.decodePath,
                           container: ext.lowercased(), formatName: identity.name, scan: .unknown)
         asset.fingerprint = fingerprint
-        return try catalog.save(asset)
+        asset.detectedMediaKind = asset.mediaKind
+        return try catalog.save(SonyMXFMetadata.enriched(asset))
     }
 
     // MARK: Missing originals
@@ -210,12 +277,11 @@ public struct MediaLibrary: Sendable {
     @discardableResult
     public func makeProxy(for asset: Asset, preset: ProxyPreset,
                           progress: (@Sendable (Double) -> Void)? = nil) async throws -> ProxyRecord {
-        guard asset.decodePath.canRender else { throw MediaError.decoderUnavailable(asset.formatName) }
-        let path = naming.proxyPath(for: asset, root: proxyRoot, preset: preset)
-        var record = try catalog.proxies(forAsset: asset.id).first { $0.path == path }
-            ?? ProxyRecord(assetID: asset.id, path: path, preset: preset)
-        record.preset = preset
-        record.status = .rendering
+        guard asset.mediaKind == .video, asset.decodePath.canRender else { throw MediaError.decoderUnavailable(asset.formatName) }
+        // Keep earlier exports intact, even when a proxy is regenerated or both apps render it.
+        let revision = UUID().uuidString
+        let path = naming.catalogPath(for: asset, root: proxyRoot, preset: preset, revision: revision)
+        var record = ProxyRecord(id: revision, assetID: asset.id, path: path, preset: preset, status: .rendering)
         try catalog.save(record)
 
         let formatKey = "\(asset.videoCodec ?? "?")|\(asset.container ?? "?")|\(preset.rawValue)"
@@ -234,16 +300,26 @@ public struct MediaLibrary: Sendable {
                 let rendered = await probe(path: path).asset
                 record.mismatch = rendered.map { ProxyVerifier.mismatch(source: asset, proxy: $0) }
                     ?? "the rendered file could not be read back"
-                record.status = .ready
+                record.status = record.mismatch == nil ? .ready : .failed
                 record.pipeline = plan.pipeline
                 record.speed = asset.durationSeconds > 0 ? asset.durationSeconds / elapsed : nil
-                try catalog.save(record)
+                if record.mismatch != nil { try? FileManager.default.removeItem(atPath: path) }
+                guard try catalog.publish(record, for: asset) else {
+                    throw IngestProblem("The original changed while its proxy was rendering.")
+                }
                 return record
+            } catch let problem as IngestProblem {
+                try? FileManager.default.removeItem(atPath: path)
+                record.status = .failed
+                record.mismatch = problem.localizedDescription
+                try? catalog.save(record)
+                throw problem
             } catch {
                 lastError = error
                 pipelineMemory.markFailed(plan.pipeline, for: formatKey)
             }
         }
+        try? FileManager.default.removeItem(atPath: path)
         record.status = .failed
         try? catalog.save(record)
         throw lastError
@@ -330,34 +406,95 @@ public struct MediaLibrary: Sendable {
         #endif
     }
 
-    /// The best file to play or analyse: a ready proxy if there is one, else the source.
+    /// Prefer a usable verified proxy for playback and analysis, falling back to the native source.
     public func playablePath(for asset: Asset) -> String? {
         let fm = FileManager.default
-        if let proxy = try? catalog.proxies(forAsset: asset.id).first(where: { $0.status == .ready && fm.fileExists(atPath: $0.path) }) {
+        if let proxy = try? catalog.proxies(forAsset: asset.id).first(where: { proxy in
+            guard proxy.status == .ready, proxy.mismatch == nil else { return false }
+            let file = URL(fileURLWithPath: proxy.path).resolvingSymlinksInPath()
+            return fm.isReadableFile(atPath: file.path)
+                && (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        }) {
             return proxy.path
         }
         return asset.decodePath == .avFoundation && fm.fileExists(atPath: asset.sourcePath) ? asset.sourcePath : nil
     }
 
     @discardableResult
-    public func makeThumbnails(for asset: Asset, count: Int = 12) async throws -> [String] {
-        let directory = thumbnailDirectory(forAssetID: asset.id)
+    public func makeThumbnails(for asset: Asset, count: Int = 12, in outputDirectory: String? = nil) async throws -> [String] {
+        let directory = outputDirectory ?? thumbnailDirectory(forAssetID: asset.id)
+        let playable = playablePath(for: asset)
+        let paths = try await writeThumbnailFrames(for: asset, count: count, directory: directory, playable: playable)
+        if outputDirectory == nil, asset.isImage || playable == nil || playable == asset.sourcePath,
+           let first = paths.first, let data = try? Data(contentsOf: URL(fileURLWithPath: first)) {
+            try? catalog.savePoster(data, for: asset)
+        }
+        return paths
+    }
+
+    private func writeThumbnailFrames(for asset: Asset, count: Int, directory: String, playable: String?) async throws -> [String] {
+        guard asset.mediaKind != .audio else { return [] }
+        #if canImport(ImageIO)
+        if asset.isImage {
+            return try await Self.offload {
+                let sourceURL = URL(fileURLWithPath: asset.sourcePath)
+                let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                               kCGImageSourceCreateThumbnailWithTransform: true,
+                               kCGImageSourceThumbnailMaxPixelSize: 640] as CFDictionary
+                guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
+                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return [] }
+                try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+                let path = directory + "/still.jpg"
+                let data = NSMutableData()
+                guard let destination = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil)
+                else { return [] }
+                CGImageDestinationAddImage(destination, image, nil)
+                guard CGImageDestinationFinalize(destination) else { return [] }
+                try (data as Data).write(to: URL(fileURLWithPath: path), options: .atomic)
+                return [path]
+            }
+        }
+        #endif
         #if os(macOS)
-        if let playable = playablePath(for: asset) {
+        if let playable {
             let paths = try await NativeMedia.writeThumbnails(
                 mediaPath: playable, durationSeconds: asset.durationSeconds, count: count, to: directory)
             if !paths.isEmpty { return paths }
         }
         #endif
-        let media = playablePath(for: asset) ?? asset.sourcePath
-        guard asset.decodePath.canRender || media != asset.sourcePath else {
+        let mediaPath = playable ?? asset.sourcePath
+        guard asset.decodePath.canRender || mediaPath != asset.sourcePath else {
             throw MediaError.decoderUnavailable(asset.formatName)
         }
         guard let tools else { throw MediaError.ffmpegNotFound }
         let duration = asset.durationSeconds
         return try await Self.offload {
-            try tools.writeThumbnails(mediaPath: media, durationSeconds: duration, count: count, to: directory)
+            try tools.writeThumbnails(mediaPath: mediaPath, durationSeconds: duration, count: count, to: directory)
         }
+    }
+
+    /// A real frame for the browser catalog. A Quick Look file icon is never used as footage.
+    public func makeCatalogPoster(for asset: Asset, allowQuickLook: Bool = true) async -> Data? {
+        guard asset.mediaKind != .audio else { return nil }
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        if let frames = try? await writeThumbnailFrames(for: asset, count: 1, directory: temp.path, playable: asset.sourcePath),
+           let first = frames.first, let jpeg = try? Data(contentsOf: URL(fileURLWithPath: first)), !jpeg.isEmpty {
+            return jpeg
+        }
+        #if os(macOS)
+        guard allowQuickLook else { return nil }
+        let request = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: asset.sourcePath),
+            size: CGSize(width: 480, height: 270), scale: 1, representationTypes: .thumbnail)
+        guard let result = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request),
+              result.type == .thumbnail else { return nil }
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, result.cgImage, [kCGImageDestinationLossyCompressionQuality: 0.75] as CFDictionary)
+        return CGImageDestinationFinalize(dest) ? data as Data : nil
+        #else
+        return nil
+        #endif
     }
 
     public func thumbnails(forAssetID id: String) -> [String] {
@@ -393,7 +530,8 @@ public struct MediaLibrary: Sendable {
     /// Reads a Premiere XML, Resolve / Final Cut FCPXML or EDL and maps every clip back to its source.
     /// - Parameter pathMappings: translates paths written on the editor's computer (Windows
     ///   drive letters, Linux mount points) back to this Mac before matching.
-    public func relinkTimeline(text: String, pathMappings: [PathMapping] = []) throws -> TimelineRelink? {
+    public func relinkTimeline(text: String, pathMappings: [PathMapping] = [],
+                               manifest: EditorProxyManifest? = nil) throws -> TimelineRelink? {
         guard let document = TimelineDocument(text: text) else { return nil }
         let resolver = SourceResolver(catalog: catalog)
         var byReference: [TimelineMediaReference: SourceResolution] = [:]
@@ -401,10 +539,31 @@ public struct MediaLibrary: Sendable {
             var clue = reference.clue
             if let path = clue.path {
                 clue.path = PathMapping.toMac(path, using: pathMappings)
+                if let manifest, manifest.version == 1 {
+                    let matches = manifest.matches(proxyPath: path, mappedPath: clue.path)
+                    if matches.count == 1, let match = matches.first,
+                       let asset = try catalog.asset(id: match.assetID),
+                       match.originalFingerprint == nil || match.originalFingerprint == asset.fingerprint {
+                        byReference[reference] = .found(asset, .exportManifest)
+                        continue
+                    }
+                    if !matches.isEmpty {
+                        byReference[reference] = .notFound
+                        continue
+                    }
+                }
                 // File names are taken from the last component whichever slash the editor's computer uses.
                 clue.fileName = path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init)
             }
             byReference[reference] = try resolver.resolve(clue)
+        }
+        for (reference, resolution) in byReference {
+            guard case let .found(asset, evidence) = resolution else { continue }
+            do {
+                byReference[reference] = .found(try catalog.finishingAsset(asset), evidence)
+            } catch is ManagedConformError {
+                byReference[reference] = .notFound
+            }
         }
         return TimelineRelink(
             document: document,

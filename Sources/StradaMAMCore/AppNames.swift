@@ -4,6 +4,7 @@ import Foundation
 /// ("Stada" became "Strada"). Anything already on disk or inside a file under the old name is
 /// still found, so nothing ingested before the correction is lost.
 public enum AppNames {
+    public static let catalogDidChange = Notification.Name("com.stradaxr.catalog.changed")
     /// The folder holding the catalog (in Application Support) and the proxies (in Movies).
     public static let libraryFolder = "StradaXR MAM"
     public static let legacyLibraryFolder = "StadaXR MAM"

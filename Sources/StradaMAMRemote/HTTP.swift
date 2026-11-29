@@ -2,7 +2,7 @@
 #if canImport(CryptoKit) && canImport(Network)
 import Foundation
 
-/// A parsed HTTP/1.1 request. The server only ever reads, so there is no body.
+/// A parsed HTTP/1.1 request. Small JSON bodies carry account data outside URLs and audit queries.
 public struct HTTPRequest: Sendable {
     public var method: String
     public var path: String
@@ -10,14 +10,16 @@ public struct HTTPRequest: Sendable {
     /// Header names are lower-cased.
     public var headers: [String: String]
     public var keepAlive: Bool
+    public var body: Data
 
     public init(method: String, path: String, query: [String: String] = [:],
-                headers: [String: String] = [:], keepAlive: Bool = true) {
+                headers: [String: String] = [:], keepAlive: Bool = true, body: Data = Data()) {
         self.method = method
         self.path = path
         self.query = query
         self.headers = headers
         self.keepAlive = keepAlive
+        self.body = body
     }
 
     public var bearerToken: String? {
@@ -37,13 +39,15 @@ public enum HTTPParseResult: Sendable {
 
 public enum HTTPRequestParser {
     public static let maxHeaderBytes = 16 * 1024
+    public static let ingestChunkBytes = 1024 * 1024
+    public static let maxBodyBytes = 16 * 1024
 
     public static func parse(_ data: Data) -> HTTPParseResult {
         let terminator = Data("\r\n\r\n".utf8)
         guard let end = data.range(of: terminator) else {
             return data.count > maxHeaderBytes ? .invalid(status: 431) : .incomplete
         }
-        guard end.lowerBound <= maxHeaderBytes else { return .invalid(status: 431) }
+        guard data.distance(from: data.startIndex, to: end.lowerBound) <= maxHeaderBytes else { return .invalid(status: 431) }
         guard let head = String(data: data[data.startIndex..<end.lowerBound], encoding: .utf8) else {
             return .invalid(status: 400)
         }
@@ -56,11 +60,18 @@ public enum HTTPRequestParser {
         for line in lines {
             guard let colon = line.firstIndex(of: ":"), colon != line.startIndex else { return .invalid(status: 400) }
             let name = line[line.startIndex..<colon].lowercased()
+            guard headers[name] == nil else { return .invalid(status: 400) }
             headers[name] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
-        // Read-only service: nothing it accepts has a body.
         if headers["transfer-encoding"] != nil { return .invalid(status: 400) }
-        if let length = headers["content-length"], length != "0" { return .invalid(status: 400) }
+        let ingestChunk = requestLine[0] == "POST" && requestLine[1] == "/v1/ingest/chunk"
+        let rawLength = headers["content-length"] ?? "0"
+        guard !rawLength.isEmpty, rawLength.utf8.allSatisfy({ (48...57).contains($0) }),
+              let bodyLength = Int(rawLength), bodyLength <= (ingestChunk ? ingestChunkBytes : maxBodyBytes) else { return .invalid(status: 413) }
+        guard bodyLength == 0 || (requestLine[0] == "POST" && (requestLine[1].hasPrefix("/v1/auth/") || requestLine[1].hasPrefix("/v1/account/") || ["/v1/ingest/begin","/v1/ingest/lookup"].contains(String(requestLine[1])) || ingestChunk)) else { return .invalid(status: 400) }
+        let consumed = end.upperBound + bodyLength
+        guard data.endIndex >= consumed else { return .incomplete }
+        let body = Data(data[end.upperBound..<consumed])
 
         guard let components = URLComponents(string: "http://x" + requestLine[1]) else { return .invalid(status: 400) }
         let path = components.percentEncodedPath.removingPercentEncoding ?? ""
@@ -72,8 +83,8 @@ public enum HTTPRequestParser {
         let connection = headers["connection"]?.lowercased()
         let keepAlive = http11 ? connection != "close" : connection == "keep-alive"
         let request = HTTPRequest(method: requestLine[0].uppercased(), path: path, query: query,
-                                  headers: headers, keepAlive: keepAlive)
-        return .request(request, consumed: end.upperBound - data.startIndex)
+                                  headers: headers, keepAlive: keepAlive, body: body)
+        return .request(request, consumed: consumed - data.startIndex)
     }
 }
 
@@ -84,13 +95,14 @@ public enum HTTPBody: Sendable {
     case headOnly(length: UInt64)
     case data(Data)
     case file(path: String, offset: UInt64, length: UInt64)
+    case openedFile(FileHandle, offset: UInt64, length: UInt64)
 
     public var length: UInt64 {
         switch self {
         case .none: return 0
         case .headOnly(let length): return length
         case .data(let data): return UInt64(data.count)
-        case .file(_, _, let length): return length
+        case .file(_, _, let length), .openedFile(_, _, let length): return length
         }
     }
 }

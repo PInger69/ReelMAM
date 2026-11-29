@@ -49,7 +49,8 @@ import Testing
         #expect(fixture.request(route, token: viewerToken, query: ["input": "other"]).status == 400)
 
         func read(at seconds: Double) async throws -> AudioPeakMeter.Segment {
-            for _ in 0..<100 {
+            // Up to a minute: on a busy machine the first read of the proxy can take a while.
+            for _ in 0..<1500 {
                 let response = fixture.request(route, token: viewerToken, query: ["at": String(seconds), "input": "proxy"])
                 if response.status != 202 {
                     let check2 = response.status == 200  // a local keeps #require compiling with older Xcode

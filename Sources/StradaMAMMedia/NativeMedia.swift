@@ -30,7 +30,7 @@ public enum NativeMedia {
         let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.int64Value ?? 0
         let created = try? await source.load(.creationDate)?.load(.dateValue)
 
-        let audio = try await source.loadTracks(withMediaType: .audio)
+        let audio = try await source.loadTracksOnce(withMediaType: .audio)
         var channels = 0
         for track in audio {
             if let description = try await track.load(.formatDescriptions).first,
@@ -38,7 +38,7 @@ public enum NativeMedia {
                 channels += Int(basic.pointee.mChannelsPerFrame)
             }
         }
-        guard let video = try await source.loadTracks(withMediaType: .video).first else {
+        guard let video = try await source.loadTracksOnce(withMediaType: .video).first else {
             guard !audio.isEmpty else { return nil }
             let duration = try await source.load(.duration).seconds
             let rate = FrameRate.fps24
@@ -133,7 +133,7 @@ public enum NativeMedia {
 
     /// Reads the start frame from the timecode track: its first sample is a big-endian frame number.
     private static func readTimecode(from source: AVURLAsset) async throws -> TimecodeStart? {
-        guard let track = try await source.loadTracks(withMediaType: .timecode).first,
+        guard let track = try await source.loadTracksOnce(withMediaType: .timecode).first,
               let format = try await track.load(.formatDescriptions).first else { return nil }
         guard let frame = firstSampleValue(of: track) ?? firstSampleValueByReading(track, in: source) else { return nil }
         let flags = CMTimeCodeFormatDescriptionGetTimeCodeFlags(format)
@@ -198,10 +198,10 @@ public enum NativeMedia {
                                    progress: (@Sendable (Double) -> Void)? = nil) async throws {
         let asset = plan.asset
         let source = AVURLAsset(url: URL(fileURLWithPath: asset.sourcePath))
-        guard let videoTrack = try await source.loadTracks(withMediaType: .video).first else {
+        guard let videoTrack = try await source.loadTracksOnce(withMediaType: .video).first else {
             throw RenderError.noVideoTrack
         }
-        let audioTracks = try await source.loadTracks(withMediaType: .audio)
+        let audioTracks = try await source.loadTracksOnce(withMediaType: .audio)
         let sourceDuration = try await source.load(.duration)
 
         let outputURL = URL(fileURLWithPath: plan.outputPath)
@@ -419,10 +419,10 @@ public enum NativeMedia {
         let range = CMTimeRange(start: start, duration: length)
 
         let source = AVURLAsset(url: URL(fileURLWithPath: asset.sourcePath))
-        guard let videoTrack = try await source.loadTracks(withMediaType: .video).first else {
+        guard let videoTrack = try await source.loadTracksOnce(withMediaType: .video).first else {
             throw RenderError.noVideoTrack
         }
-        let audioTracks = try await source.loadTracks(withMediaType: .audio)
+        let audioTracks = try await source.loadTracksOnce(withMediaType: .audio)
 
         let outputURL = URL(fileURLWithPath: outputPath)
         try FileManager.default.createDirectory(at: outputURL.deletingLastPathComponent(),

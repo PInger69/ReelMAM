@@ -2,6 +2,7 @@
 import AVFoundation
 import Foundation
 import StradaMAMCore
+import StradaMAMMedia
 
 /// Reads a clip's sound the way a dialogue editor would: every track and channel, with the live
 /// microphones picked out and the dead ones left behind.
@@ -28,7 +29,7 @@ struct SpeechAudio: @unchecked Sendable {
 
     static func open(url: URL) async throws -> SpeechAudio {
         let asset = AVURLAsset(url: url)
-        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        let tracks = try await asset.loadTracksOnce(withMediaType: .audio)
         guard !tracks.isEmpty else { throw AnalysisError.noAudio }
 
         // Pass 1: energy of every channel in every window.

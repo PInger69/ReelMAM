@@ -1,4 +1,6 @@
-#if os(macOS) && canImport(Speech) && canImport(AVFoundation)
+// SpeechAnalyzer comes with the macOS 26 SDK (Xcode 26, Swift 6.2). Built with an older SDK, the
+// stand-in at the end of this file is used and transcription falls back to SFSpeechRecognizer.
+#if os(macOS) && canImport(Speech) && canImport(AVFoundation) && compiler(>=6.2)
 import AVFoundation
 import CoreMedia
 import Foundation
@@ -8,6 +10,9 @@ import StradaMAMCore
 /// Uses Apple's local speech model without the legacy server recognition authorization.
 @available(macOS 26.0, *)
 enum OnDeviceSpeechAnalyzer {
+    /// True when this build includes Apple's on-device speech model.
+    static let isBuilt = true
+
     static func prepare(locale: Locale) async throws {
         let transcriber = try await makeTranscriber(locale: locale)
         if let installation = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
@@ -93,6 +98,24 @@ enum OnDeviceSpeechAnalyzer {
         let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard start.isFinite, start >= 0, duration.isFinite, duration > 0, !content.isEmpty else { return nil }
         return TimedWord(text: content, startSeconds: start, durationSeconds: duration)
+    }
+}
+#endif
+
+#if os(macOS) && canImport(Speech) && canImport(AVFoundation) && !compiler(>=6.2)
+import Foundation
+
+/// Stand-in for builds made with an SDK older than macOS 26: never used, since `isBuilt` is false.
+@available(macOS 26.0, *)
+enum OnDeviceSpeechAnalyzer {
+    static let isBuilt = false
+
+    static func prepare(locale: Locale) async throws {
+        throw AnalysisError.speechUnavailable
+    }
+
+    static func transcribe(samplesFile: URL, locale: Locale, vocabulary: [String] = []) async throws -> [TimedWord] {
+        throw AnalysisError.speechUnavailable
     }
 }
 #endif

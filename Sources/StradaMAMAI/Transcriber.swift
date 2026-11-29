@@ -67,7 +67,7 @@ public enum Transcriber {
     }
 
     public static func prepareOnDevice(locale: Locale, requestPermission: Bool) async throws {
-        if #available(macOS 26.0, *) {
+        if #available(macOS 26.0, *), OnDeviceSpeechAnalyzer.isBuilt {
             try await OnDeviceSpeechAnalyzer.prepare(locale: locale)
             return
         }
@@ -87,7 +87,7 @@ public enum Transcriber {
                                   onDeviceOnly: Bool = false,
                                   progress: (@Sendable (Double) -> Void)? = nil) async throws -> Transcription {
         let recognizer: SFSpeechRecognizer?
-        if #available(macOS 26.0, *), onDeviceOnly {
+        if #available(macOS 26.0, *), OnDeviceSpeechAnalyzer.isBuilt, onDeviceOnly {
             recognizer = nil
         } else {
             if onDeviceOnly {

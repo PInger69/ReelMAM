@@ -77,6 +77,28 @@ import StradaMAMMedia
         #expect(try reopened.user(verified.id)?.email==verified.email)
     }
 
+    @Test func publicSignInStatusDistinguishesUnconfiguredUnavailableAndReady() throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        struct Status: Decodable {
+            let configured, individualSignInRequired: Bool
+        }
+        func status() throws -> Status {
+            let response = f.request("/v1/auth/status")
+            try #require(response.status == 200)
+            guard case let .data(data) = response.body else { throw URLError(.badServerResponse) }
+            return try JSONDecoder().decode(Status.self, from: data)
+        }
+        let initial = try status()
+        #expect(!initial.configured && !initial.individualSignInRequired)
+        f.api.requireAccountSignIn = true
+        let unavailable = try status()
+        #expect(!unavailable.configured && unavailable.individualSignInRequired)
+        f.api.accountService = HostAccountService(users:f.users,grants:f.grants,sender:{_,_,_ in })
+        let ready = try status()
+        #expect(ready.configured && ready.individualSignInRequired)
+    }
+
     @Test func projectListsMediaAndSettingsArePrivateUntilExplicitMembership() throws {
         let f=try Fixture();defer{f.cleanup()}
         let a=try f.user("a@example.com"),b=try f.user("b@example.com")

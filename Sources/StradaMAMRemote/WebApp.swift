@@ -148,7 +148,7 @@ function signedOut(message) {
   ++faceVersion;++searchVersion;++detailVersion;releasePlayer();
   scrubCache.clear();scrubRequests.clear();
   clearAudioPeakCache();
-  showAccountSignIn(message);
+  return openAccountAccess(message);
 }
 
 let pendingInitials;

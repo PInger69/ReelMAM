@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import Observation
 import StradaMAMCore
@@ -330,48 +331,155 @@ final class RemoteSharingModel {
     }
 
     private(set) var accountConfigurationMessage = "Email account sign-in has not been configured."
+    private(set) var accountSignInConfigured = false
+    private(set) var testingAccountMail = false
+    private(set) var accountMailMessage: String?
+    private static let legacyAccountCredential = "sam-account-smtp"
 
-    func restoreAccountService() {
-        guard let hub else { return }
-        hub.requireAccountSignIn=UserDefaults.standard.bool(forKey: "samAccountsEnabled")
-        guard hub.requireAccountSignIn else { hub.accountService=nil;return }
-        do {
-            guard let data=UserDefaults.standard.data(forKey:"samSMTPSettings"),
-                  let smtp=try? JSONDecoder().decode(AccountSMTPSettings.self,from:data),smtp.valid,
-                  let owner=UserDefaults.standard.string(forKey:"samAccountOwnerEmail"),HostAccountStore.normalizeEmail(owner) != nil else {throw HostAccountError.unavailable}
-            let password=Keychain.token(for:"sam-account-smtp") ?? ""
-            guard smtp.username.isEmpty || !password.isEmpty else {throw HostAccountError.unavailable}
-            let support=AppNames.libraryFolder(in:FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0])
-            let remote=support.appendingPathComponent("Remote")
-            let key=try AuditLog.loadOrCreateKey(at:remote.appendingPathComponent("accounts.key").path)
-            let users=try HostAccountStore(path:remote.appendingPathComponent("accounts.sqlite").path,key:key)
-            let host=UserDefaults.standard.string(forKey:"remotePublicHost") ?? ""
-            let publicURL=host.isEmpty ? nil : URL(string:"https://"+host)
-            let installer=support.appendingPathComponent("Distribution/S.A.M-Client.pkg")
-            hub.accountService=HostAccountService(users:users,grants:hub.grants,
-                sender:{name,email,code in try smtp.sendCode(name:name,email:email,code:code,password:password)},
-                installer:installer,ownerEmail:owner,publicURL:publicURL)
-            accountConfigurationMessage="Individual account sign-in is enabled. Users must verify their email before downloading the client."
-        } catch {
-            hub.accountService=nil
-            accountConfigurationMessage="Account setup needs attention. Check the email sender, credentials and owner email."
+    private struct AccountMailCheck: Equatable {
+        let smtp: AccountSMTPSettings
+        let owner: String
+        let credential: SHA256.Digest
+
+        init(smtp: AccountSMTPSettings, owner: String, password: String) {
+            self.smtp = smtp
+            self.owner = owner
+            self.credential = SHA256.hash(data: Data(password.utf8))
+        }
+    }
+    private var accountMailCheck: AccountMailCheck?
+
+    private var savedAccountSMTP: AccountSMTPSettings? {
+        UserDefaults.standard.data(forKey: "samSMTPSettings").flatMap {
+            try? JSONDecoder().decode(AccountSMTPSettings.self, from: $0)
         }
     }
 
-    func applyAccounts(smtp: AccountSMTPSettings, password: String, ownerEmail: String) async {
-        guard smtp.valid,let owner=HostAccountStore.normalizeEmail(ownerEmail) else {accountConfigurationMessage="Enter valid mail-server settings and the owner's email.";return}
-        if !password.isEmpty {Keychain.setToken(password,for:"sam-account-smtp")}
-        guard smtp.username.isEmpty || !(Keychain.token(for:"sam-account-smtp") ?? "").isEmpty else {
-            accountConfigurationMessage="Save the mail-server credential in Keychain first.";return
+    private func accountService(hub: RemoteHub, smtp: AccountSMTPSettings, password: String, owner: String) throws -> HostAccountService {
+        let support = AppNames.libraryFolder(in: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0])
+        let remote = support.appendingPathComponent("Remote")
+        let key = try AuditLog.loadOrCreateKey(at: remote.appendingPathComponent("accounts.key").path)
+        let users = try HostAccountStore(path: remote.appendingPathComponent("accounts.sqlite").path, key: key)
+        let host = UserDefaults.standard.string(forKey: "remotePublicHost") ?? ""
+        let publicURL = host.isEmpty ? nil : URL(string: "https://" + host)
+        let installer = support.appendingPathComponent("Distribution/S.A.M-Client.pkg")
+        return HostAccountService(users: users, grants: hub.grants, sender: { name, email, code in
+            try smtp.sendCode(name: name, email: email, code: code, password: password)
+        }, installer: installer, ownerEmail: owner, publicURL: publicURL)
+    }
+
+    func restoreAccountService() {
+        guard let hub else { return }
+        hub.requireAccountSignIn = UserDefaults.standard.bool(forKey: "samAccountsEnabled")
+        guard hub.requireAccountSignIn else {
+            hub.accountService = nil
+            accountSignInConfigured = false
+            accountConfigurationMessage = "Email account sign-in has not been configured."
+            return
         }
-        guard let data=try? JSONEncoder().encode(smtp) else {return}
-        UserDefaults.standard.set(data,forKey:"samSMTPSettings")
-        UserDefaults.standard.set(owner,forKey:"samAccountOwnerEmail")
-        UserDefaults.standard.set(true,forKey:"samAccountsEnabled")
-        restoreAccountService()
-        hub?.resetStudioBrowser()
+        do {
+            guard let smtp = savedAccountSMTP, smtp.valid,
+                  let owner = UserDefaults.standard.string(forKey: "samAccountOwnerEmail").flatMap(HostAccountStore.normalizeEmail)
+            else { throw HostAccountError.unavailable }
+            let password = smtp.username.isEmpty ? "" : (Keychain.token(for: smtp.credentialReference ?? Self.legacyAccountCredential) ?? "")
+            guard smtp.username.isEmpty || !password.isEmpty else { throw HostAccountError.unavailable }
+            hub.accountService = try accountService(hub: hub, smtp: smtp, password: password, owner: owner)
+            accountSignInConfigured = true
+            accountConfigurationMessage = "Individual sign-in is enabled for studio owner \(owner)."
+        } catch {
+            hub.accountService = nil
+            accountSignInConfigured = false
+            accountConfigurationMessage = "Sign-in setup needs attention. Test the email sender and save the settings."
+        }
+    }
+
+    func clearAccountMailTest() {
+        accountMailCheck = nil
+        accountMailMessage = nil
+    }
+
+    private func accountMailCandidate(smtp: AccountSMTPSettings, password: String, ownerEmail: String) -> (owner: String, password: String)? {
+        guard smtp.valid, let owner = HostAccountStore.normalizeEmail(ownerEmail) else {
+            accountMailMessage = "Enter valid mail-server settings and the studio owner's email."
+            return nil
+        }
+        let credential: String
+        if smtp.username.isEmpty {
+            credential = ""
+        } else if !password.isEmpty {
+            credential = password
+        } else {
+            credential = Keychain.token(for: savedAccountSMTP?.credentialReference ?? Self.legacyAccountCredential) ?? ""
+        }
+        guard (smtp.username.isEmpty || !credential.isEmpty),
+              !credential.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+            accountMailMessage = "Enter the mail-server credential for the SMTP username."
+            return nil
+        }
+        return (owner, credential)
+    }
+
+    func testAccountMail(smtp: AccountSMTPSettings, password: String, ownerEmail: String) async -> Bool {
+        guard !testingAccountMail else { return false }
+        clearAccountMailTest()
+        guard let candidate = accountMailCandidate(smtp: smtp, password: password, ownerEmail: ownerEmail) else { return false }
+        testingAccountMail = true
+        defer { testingAccountMail = false }
+        do {
+            try await Task.detached(priority: .utility) {
+                try smtp.sendDeliveryTest(to: candidate.owner, password: candidate.password)
+            }.value
+            accountMailCheck = AccountMailCheck(smtp: smtp, owner: candidate.owner, password: candidate.password)
+            accountMailMessage = "The relay accepted the test email to \(candidate.owner). Check for it before enabling sign-in."
+            return true
+        } catch {
+            accountMailMessage = "The test email could not be sent. Check the SMTP server, TLS, sender and credential."
+            return false
+        }
+    }
+
+    func applyAccounts(smtp: AccountSMTPSettings, password: String, ownerEmail: String) async -> Bool {
+        guard !testingAccountMail, let candidate = accountMailCandidate(smtp: smtp, password: password, ownerEmail: ownerEmail) else { return false }
+        guard accountMailCheck == AccountMailCheck(smtp: smtp, owner: candidate.owner, password: candidate.password) else {
+            accountMailMessage = "Send a test email with these settings before saving."
+            return false
+        }
+        guard let hub else {
+            accountMailMessage = "Wait for the studio workspace to open before saving."
+            return false
+        }
+        do {
+            let service = try accountService(hub: hub, smtp: smtp, password: candidate.password, owner: candidate.owner)
+            let previousReference = savedAccountSMTP?.credentialReference
+            var saved = smtp
+            if !smtp.username.isEmpty {
+                saved.credentialReference = password.isEmpty ? previousReference : Self.legacyAccountCredential + "-" + UUID().uuidString
+            }
+            let data = try JSONEncoder().encode(saved)
+            if let reference = saved.credentialReference, reference != previousReference {
+                // Store the replacement separately so a failed Keychain write preserves the saved configuration.
+                Keychain.setToken(candidate.password, for: reference)
+                guard Keychain.token(for: reference) == candidate.password else { throw HostAccountError.unavailable }
+            }
+            UserDefaults.standard.set(data, forKey: "samSMTPSettings")
+            UserDefaults.standard.set(candidate.owner, forKey: "samAccountOwnerEmail")
+            UserDefaults.standard.set(true, forKey: "samAccountsEnabled")
+            hub.requireAccountSignIn = true
+            hub.accountService = service
+            accountSignInConfigured = true
+            accountConfigurationMessage = "Individual sign-in is enabled for studio owner \(candidate.owner)."
+            clearAccountMailTest()
+            if let previousReference, previousReference != saved.credentialReference {
+                Keychain.setToken("", for: previousReference)
+            }
+        } catch {
+            accountMailMessage = "The sign-in settings could not be saved. Check the host's account storage and Keychain."
+            return false
+        }
+        hub.resetStudioBrowser()
         restartIfSharing()
         await showDesktop()
+        return true
     }
 
     // MARK: Editors

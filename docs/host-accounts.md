@@ -5,7 +5,7 @@
 1. Open the host's HTTPS address in a browser and register with name and email.
 2. Enter the single-use six-digit email code. It expires after 10 minutes; five wrong attempts
    exhaust a challenge. Resending invalidates the earlier code. Requests are rate limited.
-3. The host administrator opens **Projects → Account approvals** and approves the verified user. The user signs in with a fresh email code and can download the desktop client with StradaXR Ingest from `/v1/downloads/desktop`.
+3. The host administrator opens **Manage Users** in the sidebar and approves the verified user. The user signs in with a fresh email code and can download the desktop client with StradaXR Ingest from `/v1/downloads/desktop`.
 4. Install the client, enter the host's HTTPS origin, and sign into the same account.
 5. Create private projects or accept invitations addressed to that verified email. Another
    user's project list, metadata, original media and proxies are unavailable without membership.
@@ -16,8 +16,9 @@ possession as a single factor, not password plus email or two-factor authenticat
 ## Owner setup
 
 On the host, use S.A.M. > Settings > Accounts. Configure an approved SMTP sender and its credential
-(the credential is stored in macOS Keychain), and set the owner's email. Enable Individual Sign-In
-only when that sender is ready. After verification, that email claims pre-account studio projects;
+(the credential is stored in macOS Keychain), and set the owner's email. Choose **Send Test Email**
+and confirm the setup message arrived before selecting **Enable Individual Sign-In**. After verification,
+that email claims pre-account studio projects;
 registration by any other address cannot claim them. Set the public HTTPS hostname in Remote
 Sharing and configure the existing HTTPS listener/router before inviting external clients.
 

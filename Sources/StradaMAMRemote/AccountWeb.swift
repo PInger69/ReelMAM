@@ -2,6 +2,28 @@
 extension WebApp {
     static let accountJS = #"""
 let pendingAccountInvite=null;
+async function openAccountAccess(message) {
+  const panel=h('main',{class:'signin account-signin'},h('h1',{},'S.A.M.'),
+    h('p',{role:'status'},'Checking sign-in availability…'));
+  app.replaceChildren(panel);
+  let heading, detail;
+  try {
+    const status=await json('/v1/auth/status',{cache:'no-store'});
+    if (!panel.isConnected) return;
+    if (status.configured) return showAccountSignIn(message);
+    heading=status.individualSignInRequired?'Sign-in is temporarily unavailable':'Individual sign-in is awaiting setup';
+    detail='The SAM HOST administrator needs to finish email delivery setup before you can request a code.';
+  } catch {
+    if (!panel.isConnected) return;
+    heading='Could not check sign-in';
+    detail='Check your connection to SAM HOST and try again.';
+  }
+  const nativeSettings=window.webkit?.messageHandlers?.samAppSettings;
+  panel.replaceChildren(h('h1',{},'S.A.M.'),h('h2',{},heading), h('p',{role:'status'},detail),
+    message?h('p',{class:'dim'},message):null,
+    nativeSettings?h('button',{type:'button',onclick:()=>nativeSettings.postMessage('open')},'Open Host Settings'):null,
+    h('button',{type:'button',onclick:()=>openAccountAccess(message)},'Check Again'));
+}
 async function showAccountSignIn(message, signIn=false) {
   let challenge=null, mode='register';
   const heading=h('h2',{},'Create your S.A.M. account');
@@ -49,9 +71,12 @@ async function showAccountSignIn(message, signIn=false) {
 }
 async function accountApprovalPage() {
   const entries=h('div'),status=h('p',{role:'status'});
-  projectFrame('Account approvals',entries,status);
+  const refresh=h('button',{type:'button',onclick:load},'Refresh Users');
+  projectFrame('Manage Users',h('p',{class:'project-description'},
+    'Approve verified accounts here. To grant or revoke access to a project, open its Project Settings.'),refresh,entries,status);
   async function loadEntries() {
     const users=await json('/v1/account/approvals');
+    users.sort((a,b)=>Number(a.approved)-Number(b.approved) || a.name.localeCompare(b.name));
     entries.replaceChildren(...users.map(user=>{
       const label=user.approved?'Add source folders':'Approve account';
       const paths=h('textarea',{rows:2,'aria-label':'Source folders for '+user.name,placeholder:'One mounted media folder per line'});
@@ -69,7 +94,13 @@ async function accountApprovalPage() {
     }));
     if(!users.length)entries.append(h('p',{},'No registered users to review.'));
   }
-  try{await loadEntries();}catch(err){status.textContent=err.message;}
+  async function load() {
+    refresh.disabled=true;
+    try { await loadEntries(); status.textContent=''; }
+    catch(err) { status.textContent=err.message; }
+    finally { refresh.disabled=false; }
+  }
+  await load();
 }
 function showAccountInvitation() {
   const feedback=h('p',{role:'status'});

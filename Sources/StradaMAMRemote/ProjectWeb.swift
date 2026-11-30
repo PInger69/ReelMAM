@@ -135,6 +135,7 @@ function workspaceSidebar({active='clips', projectName=null, libraryNav=null}={}
   const canManageProject=!!(selectedProject && projectName && me.canManageCurrentProject);
   const studio=owner?h('nav',{'aria-label':'Studio',class:'workspace-global'},
     workspaceProjectTree(active),
+    me.canApproveAccounts?workspaceLink('Manage Users','accounts',null,active==='accounts','♙'):null,
     workspaceLink('Media Status','media-status',null,active==='media-status','◫'),
     !me.accountID?h('a',{class:'workspace-link',href:'/'},h('span',{class:'workspace-symbol','aria-hidden':'true'},'▤'),'Studio Library'):null,
     me.accountID?h('a',{class:'workspace-link',href:'/v1/downloads/desktop'},h('span',{class:'workspace-symbol','aria-hidden':'true'},'↓'),'Download Desktop App'):null):null;
@@ -216,7 +217,6 @@ async function newProject() {
 }
 async function projectDirectory() {
   const panel=projectFrame('Projects',h('p',{class:'project-description'},'Choose a project to review its clips, or create a new one.'));
-  if(state.me.canApproveAccounts)panel.append(h('a',{class:'workspace-secondary',href:projectLink('accounts')},'Account approvals'));
   try {
     const items=await workspaceProjects();
     panel.append(items.length?h('div',{class:'project-directory'},items.map(p=>h('article',{class:'project-tile'},

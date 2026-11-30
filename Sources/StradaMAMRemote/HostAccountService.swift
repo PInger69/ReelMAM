@@ -28,8 +28,11 @@ extension RemoteAPI {
     func accountPublicRoute(_ request: HTTPRequest, peer: String, now: Date) -> HTTPResponse? {
         guard request.path.hasPrefix("/v1/auth/") else { return nil }
         if request.path == "/v1/auth/status", request.method == "GET" {
-            struct Status: Encodable { let configured: Bool; let phoneRequired = false }
-            return json(Status(configured: accountService?.send != nil))
+            struct Status: Encodable {
+                let configured: Bool, individualSignInRequired: Bool
+                let phoneRequired = false
+            }
+            return json(Status(configured: accountService?.send != nil, individualSignInRequired: requireAccountSignIn))
         }
         guard let service = accountService else { return .error(503,"Account sign-in is being configured by the host administrator.") }
         guard request.method == "POST", request.headers["content-type"]?.lowercased().hasPrefix("application/json") == true,

@@ -18,9 +18,16 @@ possession as a single factor, not password plus email or two-factor authenticat
 On the host, use S.A.M. > Settings > Accounts. Configure an approved SMTP sender and its credential
 (the credential is stored in macOS Keychain), and set the owner's email. Choose **Send Test Email**
 and confirm the setup message arrived before selecting **Enable Individual Sign-In**. After verification,
-that email claims pre-account studio projects;
-registration by any other address cannot claim them. Set the public HTTPS hostname in Remote
-Sharing and configure the existing HTTPS listener/router before inviting external clients.
+that email claims pre-account studio projects. Registration by any other address cannot claim
+them. Set the HTTPS address in Remote Sharing before inviting clients.
+
+For a LAN-only deployment by IPv4 address, select **Directly to this Mac** and save the address
+with its port, such as `192.168.1.20:8443`. Enter `https://192.168.1.20:8443` in the client.
+Keep the listener restricted to the intended network at the network perimeter. The host generates
+a self-signed certificate for the IP address. Verify its SHA-256 fingerprint with the host
+administrator and trust that certificate for SSL at the exact IP in the workstation's Keychain.
+Repeat the trust setup if the address or certificate changes. Connecting over HTTPS and verifying
+an individual account are separate steps.
 
 The installer lives in `<existing library>/Distribution/S.A.M-Client.pkg`, outside the web assets.
 The endpoint requires an approved account session. A copied installer still needs a host login;

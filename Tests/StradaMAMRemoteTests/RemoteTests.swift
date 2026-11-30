@@ -953,6 +953,45 @@ private func makeSelfSignedIdentity() throws -> (SecIdentity, SecCertificate) {
 }
 
 @Suite struct ServerIdentityTests {
+    @Test func replacesLegacyIPCertificateAndReusesCompatibleLeaf() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ip-id-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let address = "10.1.0.149"
+        let key = folder.appendingPathComponent("old.key").path
+        let cert = folder.appendingPathComponent("old.pem").path
+        let identity = folder.appendingPathComponent("identity.p12").path
+        try ServerIdentity.run("/usr/bin/openssl", [
+            "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert,
+            "-days", "3650", "-subj", "/CN=\(address)", "-addext", "subjectAltName=IP:\(address),DNS:localhost"
+        ])
+        try ServerIdentity.run("/usr/bin/openssl", [
+            "pkcs12", "-export", "-inkey", key, "-in", cert, "-out", identity, "-passout", "pass:test"
+        ])
+        try "\(address)\nlocalhost".write(to: folder.appendingPathComponent("identity.hosts"), atomically: true, encoding: .utf8)
+        let legacy = try ServerIdentity.load(identity, passphrase: "test")
+
+        let current = try ServerIdentity.loadOrCreate(in: folder.path, passphrase: "test", hostnames: [address])
+        #expect(current.fingerprint != legacy.fingerprint)
+        let reloaded = try ServerIdentity.loadOrCreate(in: folder.path, passphrase: "test", hostnames: [address])
+        #expect(reloaded.fingerprint == current.fingerprint)
+
+        // Supply the issued leaf as a trust anchor in memory, as a Mac with the verified leaf would.
+        func evaluate(_ address: String) throws -> Bool {
+            var evaluation: SecTrust?
+            let creation = SecTrustCreateWithCertificates(current.certificate, SecPolicyCreateSSL(true, address as CFString), &evaluation)
+            try #require(creation == errSecSuccess)
+            let trust = try #require(evaluation)
+            SecTrustSetAnchorCertificates(trust, [current.certificate] as CFArray)
+            SecTrustSetAnchorCertificatesOnly(trust, true)
+            SecTrustSetNetworkFetchAllowed(trust, false)
+            return SecTrustEvaluateWithError(trust, nil)
+        }
+        #expect(try evaluate(address))
+        #expect(try !evaluate("10.1.0.148"))
+    }
+
     @Test func isMadeOnceAndReusedWhileItCoversTheNames() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("id-\(UUID().uuidString)").path
         let first = try ServerIdentity.loadOrCreate(in: dir, passphrase: "pw", hostnames: ["mam.example.com"])

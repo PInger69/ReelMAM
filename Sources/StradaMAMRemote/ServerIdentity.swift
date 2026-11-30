@@ -1,11 +1,13 @@
 // Apple platforms only: this code is built on CryptoKit, Network and Security.
 #if canImport(CryptoKit) && canImport(Network)
+import Darwin
 import Foundation
+import Network
 import Security
 
 /// The mini's own TLS certificate, for the modes where it (not a tunnel) is what editors see.
-/// Self-signed: editors do not trust it through the system, they pin its fingerprint from the
-/// invite link, which is stronger than a certificate authority for a single known server.
+/// Editors can verify this self-signed certificate by an invite fingerprint or by explicit
+/// trust on their Mac for that server.
 public struct ServerIdentity: @unchecked Sendable {
     public var identity: SecIdentity
     public var certificate: SecCertificate
@@ -16,6 +18,7 @@ public struct ServerIdentity: @unchecked Sendable {
     public var chain: [SecCertificate] = []
     /// When the certificate stops being valid.
     public var expires: Date?
+    private static let creationLock = NSLock()
 
     public enum Failure: Error, LocalizedError {
         case openSSLMissing
@@ -34,29 +37,59 @@ public struct ServerIdentity: @unchecked Sendable {
     /// Reads the certificate in `directory`, making one the first time (and again when it has
     /// expired or no longer covers `hostnames`). `passphrase` protects the file; keep it in the keychain.
     public static func loadOrCreate(in directory: String, passphrase: String, hostnames: [String]) throws -> ServerIdentity {
+        creationLock.lock()
+        defer { creationLock.unlock() }
         let fm = FileManager.default
         try fm.createDirectory(atPath: directory, withIntermediateDirectories: true,
                                attributes: [.posixPermissions: 0o700])
         let p12 = directory + "/identity.p12"
         let names = (hostnames + ["localhost"]).map { $0.lowercased() }
+        let addresses = names.filter { IPv4Address($0) != nil }
         let namesFile = directory + "/identity.hosts"
         let known = (try? String(contentsOfFile: namesFile, encoding: .utf8)).map { Set($0.split(separator: "\n").map(String.init)) }
         if fm.fileExists(atPath: p12), let known, Set(names).isSubset(of: known),
-           let existing = try? load(p12, passphrase: passphrase) { return existing }
+           let existing = try? load(p12, passphrase: passphrase), let expires = existing.expires, expires > Date(),
+           addresses.allSatisfy({ supportsTLS(existing.certificate, address: $0) }) { return existing }
 
-        let key = directory + "/key.pem", cert = directory + "/cert.pem"
-        defer { try? fm.removeItem(atPath: key); try? fm.removeItem(atPath: cert) }
         let openssl = "/usr/bin/openssl"
         guard fm.isExecutableFile(atPath: openssl) else { throw Failure.openSSLMissing }
+        // Keep the previous identity in place until the replacement can be loaded and used.
+        let scratch = URL(fileURLWithPath: directory).appendingPathComponent(".identity-" + UUID().uuidString)
+        try fm.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: scratch) }
+        let key = scratch.appendingPathComponent("key.pem").path
+        let cert = scratch.appendingPathComponent("cert.pem").path
+        let replacement = scratch.appendingPathComponent("identity.p12").path
         let san = names.map { host -> String in
-            host.allSatisfy { $0.isNumber || $0 == "." } ? "IP:\(host)" : "DNS:\(host)"
+            IPv4Address(host) != nil ? "IP:\(host)" : "DNS:\(host)"
         }.joined(separator: ",")
         try run(openssl, ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert,
-                          "-days", "3650", "-subj", "/CN=\(names.first ?? "localhost")", "-addext", "subjectAltName=\(san)"])
-        try run(openssl, ["pkcs12", "-export", "-inkey", key, "-in", cert, "-out", p12, "-passout", "pass:\(passphrase)"])
-        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: p12)
+                          "-sha256", "-days", "365", "-subj", "/CN=\(names.first ?? "localhost")",
+                          "-addext", "subjectAltName=\(san)", "-addext", "extendedKeyUsage=serverAuth",
+                          "-addext", "basicConstraints=critical,CA:FALSE",
+                          "-addext", "keyUsage=critical,digitalSignature,keyEncipherment"])
+        try run(openssl, ["pkcs12", "-export", "-inkey", key, "-in", cert, "-out", replacement, "-passout", "pass:\(passphrase)"])
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: replacement)
+        let generated = try load(replacement, passphrase: passphrase)
+        guard addresses.allSatisfy({ supportsTLS(generated.certificate, address: $0) }) else {
+            throw Failure.generationFailed("The certificate does not meet macOS TLS requirements for the configured IP address.")
+        }
+        guard rename(replacement, p12) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         try names.joined(separator: "\n").write(toFile: namesFile, atomically: true, encoding: .utf8)
-        return try load(p12, passphrase: passphrase)
+        return generated
+    }
+
+    // Validate the leaf as an explicit trust anchor without changing the user's Keychain.
+    // This catches older IP certificates with an incompatible lifetime or missing server usage.
+    private static func supportsTLS(_ certificate: SecCertificate, address: String) -> Bool {
+        var evaluation: SecTrust?
+        let policy = SecPolicyCreateSSL(true, address as CFString)
+        guard SecTrustCreateWithCertificates(certificate, policy, &evaluation) == errSecSuccess,
+              let trust = evaluation,
+              SecTrustSetAnchorCertificates(trust, [certificate] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+              SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess else { return false }
+        return SecTrustEvaluateWithError(trust, nil)
     }
 
     static func load(_ path: String, passphrase: String) throws -> ServerIdentity {

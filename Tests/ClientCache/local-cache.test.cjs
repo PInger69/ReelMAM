@@ -45,3 +45,15 @@ test('cache entries evicted between keys and match do not break usage',async()=>
  const cache=new SAMLocalCache(storage,'https://sam.test','a',100);
  assert.equal(await cache.usage(),0);
 });
+
+test('an uncached proxy streams at once while its copy downloads in the background',async()=>{
+ const storage=new Storage();let release;const waiting=new Promise(r=>release=r);
+ const api=async(_,o)=>{if(o.method!=='HEAD')await waiting;return reply('abc');};
+ const scope=vm.createContext({Response,Headers,TextEncoder,URL,AbortController,console,caches:storage,api,scopedURL:p=>p});
+ vm.runInContext(source+'\nlocalCopies=new SAMLocalCache(caches,"https://sam.test","a",100);globalThis.play=cachedPlayback;globalThis.cache=localCopies;',scope);
+ assert.equal(await scope.play('/proxy',true),'/proxy');
+ assert.equal(await scope.cache.usage(),0);
+ release();
+ for(let i=0;i<50 && !(await scope.cache.usage());i++)await new Promise(r=>setImmediate(r));
+ assert.equal(await scope.cache.usage(),3);
+});

@@ -6,7 +6,7 @@ const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const integration = require('./WorkflowIntegration.node');
 const workflow = require('./workflow');
-const { HostedLibrary, sameSource, uuid } = require('./hosted');
+const { HostedLibrary, proxyID, sameSource, uuid } = require('./hosted');
 const { assembleCuts } = require('./assemble');
 const { exportTimeline } = require('./timeline');
 
@@ -51,7 +51,7 @@ async function ensureProject(id) {
 }
 
 function bindingMatches(record, library, asset) {
-    return Boolean(asset && record.samProjectID === library.projectID && uuid.test(record.remoteProxyID) &&
+    return Boolean(asset && record.samProjectID === library.projectID && proxyID.test(record.remoteProxyID) &&
         record.assetID === asset.id && sameSource(record, asset.sourceRevision));
 }
 

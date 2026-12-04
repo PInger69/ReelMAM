@@ -50,7 +50,7 @@ class SAMLocalCache {
     return saved;
   }
 }
-let localCopies=null, localMediaURL=null;
+let localCopies=null, localMediaURL=null, backgroundCopy=null;
 async function setupLocalCopies() {
   if(!state.me?.accountID || !globalThis.caches || window.samSample)return;
   const account=state.me.accountID;
@@ -60,24 +60,26 @@ async function setupLocalCopies() {
   localCopies=new SAMLocalCache(caches,location.origin,account,Math.max(1,Math.min(200,limit))*1024**3);
 }
 async function clearLocalCopies() {
+  backgroundCopy?.abort();
   if(localMediaURL){URL.revokeObjectURL(localMediaURL);localMediaURL=null;}
   const cache=localCopies;localCopies=null;if(cache)await cache.clear();
   if(globalThis.caches)for(const name of await caches.keys())if(name.startsWith('sam-local-v1-'))await caches.delete(name);
 }
-async function cachedPlayback(path, download=false) {
+// Keeps one local copy downloading while the same media streams. A newer clip replaces it.
+function saveCopyInBackground(cache,path) {
+  backgroundCopy?.abort();
+  const controller=backgroundCopy=new AbortController();
+  cache.proxy(path,(p,o)=>api(p,o),controller.signal).catch(()=>{});
+}
+async function cachedPlayback(path, save=false) {
   if(!localCopies)return scopedURL(path);
   // Only already downloaded proxies block playback for a local lookup. First views stream normally.
   const scoped=scopedURL(path),cache=localCopies;
-  if(download) {
-    const saved=await cache.proxy(scoped,(p,o)=>api(p,o));
-    if(!saved)return scoped;
-    return URL.createObjectURL(await saved.blob());
-  }
   const head=await api(path,{method:'HEAD',cache:'no-store'});
   if(head.status!==200)throw new Error('Proxy access unavailable.');
   const etag=head.headers.get('etag');
   const store=await caches.open(cache.name),saved=etag?await store.match(cache.key('proxy:'+scoped+':'+etag)):null;
-  if(!saved)return scoped;
+  if(!saved){if(save)saveCopyInBackground(cache,scoped);return scoped;}
   return URL.createObjectURL(await saved.blob());
 }
 async function localCopiesPage() {
@@ -87,13 +89,13 @@ async function localCopiesPage() {
   const limit=h('input',{type:'number',min:1,max:200,value:cache.limit/1024**3,'aria-label':'Local cache limit in GB'});
   const save=h('button',{onclick:async()=>{
     const value=Number(limit.value);if(!Number.isInteger(value)||value<1||value>200){feedback.textContent='Choose 1–200 GB.';return;}
-    await cache.clear();cache.limit=value*1024**3;
+    backgroundCopy?.abort();await cache.clear();cache.limit=value*1024**3;
     try{localStorage.setItem('sam.cacheGB.'+cache.account,String(value));}catch{}
     feedback.textContent='Limit saved; previous copies cleared.';
   }},'Save limit and clear copies');
   let controller=null;
   const cancel=h('button',{hidden:true,onclick:()=>controller?.abort()},'Stop download');
-  const clear=h('button',{onclick:async()=>{controller?.abort();await cache.clear();feedback.textContent='Local copies cleared.';}},'Clear local copies');
+  const clear=h('button',{onclick:async()=>{controller?.abort();backgroundCopy?.abort();await cache.clear();feedback.textContent='Local copies cleared.';}},'Clear local copies');
   projectFrame('Local copies',h('p',{},'Metadata you browse is saved on this Mac. Video playback saves compact 720p review copies (H.264, up to 1.5 Mb/s, 96 kb/s stereo). Download a project below to prepare its review copies in advance. Host access is checked before playback; this version still requires a connection. Edits are saved to SAM HOST.'),
     h('label',{},'Cache limit (GB)',limit),save,clear,cancel,feedback,list);
   try {

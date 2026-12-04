@@ -142,3 +142,10 @@ test('one preview request waits for the studio check and keeps the requested byt
     assert.equal(await (await library.media(clip, { headers: { Range: 'bytes=0-3' } })).text(), 'HEVC');
     assert.equal(calls, 2);
 });
+
+test('proxy identifiers may be UUIDs or project ingest digests', () => {
+    const { proxyID } = require('../../Integrations/Resolve/hosted');
+    assert.equal(proxyID.test(require('node:crypto').randomUUID()), true);
+    assert.equal(proxyID.test('a'.repeat(64)), true);
+    for (const bad of ['a'.repeat(63), '../' + 'a'.repeat(61), undefined, null]) assert.equal(proxyID.test(bad), false);
+});

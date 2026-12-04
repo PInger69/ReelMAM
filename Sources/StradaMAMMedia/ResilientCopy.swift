@@ -7,6 +7,8 @@ import StradaMAMCore
 ///   length uses the same small amount of memory.
 /// - A read or a write that fails is tried again from the same place, after a pause that grows:
 ///   a card reader that drops off the bus for a moment, or a share that stalls, is waited for.
+/// - A source that is opened again must have the size and date it started with, and after any
+///   failed read the whole source is read once more, so two files are never joined into one copy.
 /// - The copy is written beside its final name as `<name>.partial` and only takes the final name
 ///   once it has been read back and its checksum matches what was read from the source. A file
 ///   with the final name is therefore always a whole, checked copy.
@@ -36,6 +38,7 @@ public struct ResilientCopy: Sendable {
         } catch {
             throw PackageError.cannotWrite("\(name): the folder on the destination could not be made. \(error.localizedDescription)")
         }
+        let identity = Identity(path: source)
         let size = Self.size(of: source)
         if let free = Self.freeSpace(at: folder) {
             let needed = size - Self.size(of: partial)
@@ -55,7 +58,7 @@ public struct ResilientCopy: Sendable {
                     throw PackageError.cannotWrite("\(name) could not be created on the destination.")
                 }
             }
-            let input = Reader(path: source, name: name, copy: self)
+            let input = Reader(path: source, name: name, copy: self, identity: identity)
             defer { input.close() }
             // The checksum is of what the source holds, so the part already copied is read again from the source.
             var position: Int64 = 0
@@ -95,7 +98,21 @@ public struct ResilientCopy: Sendable {
                 read += Int64(chunk.count)
                 advanced(Int64(chunk.count))
             }
-            guard check.finish() == written, read == offset else {
+            var matches = check.finish() == written && read == offset
+            // A reader that had to open the source again may not have found the same bytes there.
+            if matches, input.recovered {
+                var again = Checksum()
+                var seen: Int64 = 0
+                while true {
+                    try Task.checkCancellation()
+                    let chunk = try input.chunk(at: seen, upTo: chunkSize)
+                    if chunk.isEmpty { break }
+                    again.update(chunk)
+                    seen += Int64(chunk.count)
+                }
+                matches = again.finish() == written && seen == offset
+            }
+            guard matches else {
                 try? fm.removeItem(atPath: partial)
                 if attempt == 0 { stalled("The copy of \(name) did not match; copying it again") }
                 continue
@@ -144,11 +161,28 @@ public struct ResilientCopy: Sendable {
         throw PackageError.cannotWrite("\(what) \(name) failed \(retryDelays.count + 1) times: \(lastError?.localizedDescription ?? "unknown error")")
     }
 
+    /// What tells one file at a path from another and survives a card being mounted again.
+    struct Identity: Equatable {
+        var size: Int64
+        var modified: Date?
+
+        init(path: String) {
+            let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+            size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+            modified = attributes?[.modificationDate] as? Date
+        }
+    }
+
     private final class Reader {
         let path: String, name: String, copy: ResilientCopy
+        /// The file this reader was started on, when it must stay that one.
+        let identity: Identity?
         var handle: FileHandle?
+        /// Whether a read failed and the file had to be opened again.
+        private(set) var recovered = false
 
-        init(path: String, name: String, copy: ResilientCopy) {
+        init(path: String, name: String, copy: ResilientCopy, identity: Identity? = nil) {
+            self.identity = identity
             self.path = path
             self.name = name
             self.copy = copy
@@ -160,8 +194,11 @@ public struct ResilientCopy: Sendable {
         }
 
         func chunk(at offset: Int64, upTo count: Int) throws -> Data {
-            try copy.retrying("Reading", name: name, path: path, recover: close) {
+            try copy.retrying("Reading", name: name, path: path, recover: { recovered = true; close() }) {
                 if handle == nil {
+                    if let identity, Identity(path: path) != identity {
+                        throw PackageError.cannotWrite("\(name) is not the file the copy started with.")
+                    }
                     guard let opened = FileHandle(forReadingAtPath: path) else {
                         throw PackageError.cannotWrite("\(name) could not be opened.")
                     }

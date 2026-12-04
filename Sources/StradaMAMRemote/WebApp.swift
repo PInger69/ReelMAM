@@ -97,7 +97,8 @@ async function json(path, options) {
   if(localCopies && (!options?.method || options.method==='GET')) {
     const full=scopedURL(path);
     if(/^\/v1\/(projects$|p\/[^/]+\/(bins$|assets(\?|$|\/[^/?]+$)))/.test(full)) {
-      try{await localCopies.metadata(full,value);}catch{} // Disk quotas must not break online use.
+      // Not awaited: writes queue behind a video copy. Disk quotas must not break online use.
+      localCopies.metadata(full,value).catch(()=>{});
     }
   }
   return value;

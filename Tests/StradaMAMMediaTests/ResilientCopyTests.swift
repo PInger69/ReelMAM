@@ -98,6 +98,25 @@ import StradaMAMCore
         #expect(stalls.count == 1)  // the first try did not match and was made again
     }
 
+    /// Another file appears at the same path while the reader is retrying: its end is never
+    /// joined to the first file's beginning.
+    @Test func aSourceReplacedDuringARetryIsNotMixedIn() throws {
+        var copy = copier()
+        copy.retryDelays = [0.01, 0.01]
+        let reads = Counter()
+        let path = source, other = Data(content.map { ~$0 })
+        copy.read = { handle, count in
+            if reads.next() == 3 {
+                try other.write(to: URL(fileURLWithPath: path), options: .atomic)
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: path)
+                throw CocoaError(.fileReadUnknown)
+            }
+            return try handle.read(upToCount: count) ?? Data()
+        }
+        #expect(throws: PackageError.self) { try copy.copy(from: source, to: destination) { _ in } }
+        #expect(!FileManager.default.fileExists(atPath: destination))
+    }
+
     /// The card is pulled part-way: the clip is not failed, it waits for the card to come back.
     @Test func aCardThatIsPulledMakesTheClipWait() throws {
         var copy = copier()

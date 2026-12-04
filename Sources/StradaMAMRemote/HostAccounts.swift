@@ -1,5 +1,6 @@
 #if os(macOS)
 import CryptoKit
+import CommonCrypto
 import Foundation
 import GRDB
 
@@ -10,14 +11,19 @@ public struct HostUser: Codable, Sendable, FetchableRecord, PersistableRecord {
     public let verifiedAt: Date
     public var disabled: Bool
     public var approvedAt: Date? = nil
+    public var emailVerified: Bool = true
 }
 
 public enum HostAccountError: Error, LocalizedError, Equatable {
-    case invalidProfile, throttled, invalidCode, unavailable, forbidden
+    case invalidProfile, throttled, invalidCode, unavailable, forbidden, weakPassword, invalidCredentials, pendingApproval, accountExists
     public var errorDescription: String? {
         switch self {
+        case .accountExists: return "An account already uses this email. Sign in or contact the administrator."
+        case .weakPassword: return "Use a password of at least 8 characters (up to 1024 UTF-8 bytes)."
+        case .invalidCredentials: return "Email or password is incorrect."
+        case .pendingApproval: return "Your account is awaiting administrator approval."
         case .invalidProfile: return "Enter your name and a valid email address."
-        case .throttled: return "Please wait before requesting another sign-in code."
+        case .throttled: return "Too many sign-in attempts. Please wait before trying again."
         case .invalidCode: return "That code is invalid or expired. Request a new code."
         case .unavailable: return "Email sign-in is not configured on this host yet."
         case .forbidden: return "This account does not have access to that project."
@@ -59,10 +65,22 @@ public final class HostAccountStore: @unchecked Sendable {
                 CREATE TABLE IF NOT EXISTS accountInvite (
                     tokenHash TEXT PRIMARY KEY, projectID TEXT NOT NULL, email TEXT NOT NULL,
                     role TEXT NOT NULL, expiresAt DATETIME NOT NULL, used BOOLEAN NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS accountPassword (
+                    userID TEXT PRIMARY KEY REFERENCES hostUser(id), salt BLOB NOT NULL,
+                    hash BLOB NOT NULL, rounds INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS hostPasswordReset (
+                    tokenHash TEXT PRIMARY KEY,userID TEXT NOT NULL REFERENCES hostUser(id),
+                    expiresAt DATETIME NOT NULL,consumed BOOLEAN NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS passwordAttempt (
+                    email TEXT NOT NULL, peer TEXT NOT NULL, createdAt DATETIME NOT NULL);
+                CREATE INDEX IF NOT EXISTS passwordAttemptTime ON passwordAttempt(createdAt);
                 CREATE TABLE IF NOT EXISTS accountSourceRoot (
                     userID TEXT NOT NULL REFERENCES hostUser(id), path TEXT NOT NULL,
                     PRIMARY KEY(userID,path));
                 """)
+            if try !db.columns(in: "hostUser").contains(where: { $0.name == "emailVerified" }) {
+                try db.execute(sql: "ALTER TABLE hostUser ADD COLUMN emailVerified BOOLEAN NOT NULL DEFAULT 1")
+            }
             if try !db.columns(in: "hostUser").contains(where: { $0.name == "approvedAt" }) {
                 try db.execute(sql: "ALTER TABLE hostUser ADD COLUMN approvedAt DATETIME")
             }
@@ -132,14 +150,134 @@ public final class HostAccountStore: @unchecked Sendable {
                 let created = HostUser(id: UUID().uuidString, name: verifiedName, email: email, phone: nil, verifiedAt: now, disabled: false)
                 try created.insert(db); account = created
             }
+            if var existing = account, !existing.emailVerified {
+                existing.emailVerified = true
+                try existing.update(db)
+                account = existing
+            }
             try db.execute(sql: "UPDATE emailChallenge SET consumed=1 WHERE id=?", arguments: [id])
             return account
         }
         guard let user else { throw HostAccountError.invalidCode }
         return user
     }
+    /// Manual-approval pilot: a claimed email is explicitly marked unverified.
+    /// No session, project access or owner privilege is granted by registration.
+    func registerPassword(name rawName: String, email rawEmail: String, password: String, peer: String, now: Date) throws {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let email = Self.normalizeEmail(rawEmail), !name.isEmpty, name.count <= 160,
+              !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw HostAccountError.invalidProfile }
+        guard password.count >= 8, password.utf8.count <= 1024 else { throw HostAccountError.weakPassword }
+        try db.write { db in
+            try db.execute(sql: "DELETE FROM passwordAttempt WHERE createdAt<?", arguments: [now.addingTimeInterval(-900)])
+            let count = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM passwordAttempt WHERE email=? OR peer=?", arguments: [email,GrantStore.hash(peer)]) ?? 0
+            guard count < 10 else { throw HostAccountError.throttled }
+            try db.execute(sql: "INSERT INTO passwordAttempt VALUES(?,?,?)", arguments: [email,GrantStore.hash(peer),now])
+            guard try HostUser.filter(Column("email") == email).fetchOne(db) == nil else { throw HostAccountError.accountExists }
+        }
+        let salt = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+        let hash = try Self.passwordHash(password, salt: salt, rounds: 600_000)
+        try db.write { db in
+            guard try HostUser.filter(Column("email") == email).fetchOne(db) == nil else { throw HostAccountError.accountExists }
+            let user = HostUser(id: UUID().uuidString,name:name,email:email,phone:nil,verifiedAt:now,disabled:false,emailVerified:false)
+            try user.insert(db)
+            try db.execute(sql: "INSERT INTO accountPassword VALUES(?,?,?,?)", arguments: [user.id,salt,hash,600_000])
+        }
+    }
+
+    func issuePasswordReset(userID: String, now: Date = Date()) throws -> String {
+        guard try user(userID) != nil else { throw HostAccountError.forbidden }
+        let code = Data((0..<24).map { _ in UInt8.random(in: 0...255) }).base64EncodedString()
+        try db.write { db in
+            try db.execute(sql: "UPDATE hostPasswordReset SET consumed=1 WHERE userID=?", arguments: [userID])
+            try db.execute(sql: "INSERT INTO hostPasswordReset(tokenHash,userID,expiresAt) VALUES(?,?,?)", arguments: [GrantStore.hash(code),userID,now.addingTimeInterval(300)])
+        }
+        return code
+    }
+
+    func resetPassword(email rawEmail: String, code: String, password: String, now: Date) throws -> HostUser {
+        guard let email = Self.normalizeEmail(rawEmail), code.utf8.count >= 24, code.utf8.count <= 128 else { throw HostAccountError.invalidCode }
+        guard password.count >= 8, password.utf8.count <= 1024 else { throw HostAccountError.weakPassword }
+        let hash = GrantStore.hash(code)
+        let target: String? = try db.read { db in
+            try String.fetchOne(db, sql: "SELECT userID FROM hostPasswordReset JOIN hostUser ON userID=hostUser.id WHERE tokenHash=? AND consumed=0 AND expiresAt>? AND email=? AND disabled=0 AND approvedAt IS NOT NULL",arguments: [hash,now,email])
+        }
+        guard let target else { throw HostAccountError.invalidCode }
+        let salt = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+        let passwordHash = try Self.passwordHash(password,salt:salt,rounds:600_000)
+        try db.write { db in
+            let valid = try Int.fetchOne(db,sql:"SELECT COUNT(*) FROM hostPasswordReset JOIN hostUser ON userID=hostUser.id WHERE tokenHash=? AND consumed=0 AND expiresAt>? AND disabled=0 AND approvedAt IS NOT NULL",arguments:[hash,now]) ?? 0
+            guard valid == 1 else { throw HostAccountError.invalidCode }
+            try db.execute(sql:"UPDATE hostPasswordReset SET consumed=1 WHERE tokenHash=?",arguments:[hash])
+            try db.execute(sql:"INSERT INTO accountPassword VALUES(?,?,?,?) ON CONFLICT(userID) DO UPDATE SET salt=excluded.salt,hash=excluded.hash,rounds=excluded.rounds",arguments:[target,salt,passwordHash,600_000])
+            try db.execute(sql:"DELETE FROM passwordAttempt WHERE email=?",arguments:[email])
+        }
+        guard let account = try user(target) else { throw HostAccountError.forbidden }
+        return account
+    }
+
+    /// Only a just-verified email challenge can set or reset a password.
+    func setPassword(_ password: String, userID: String) throws {
+        guard password.count >= 8, password.utf8.count <= 1024 else { throw HostAccountError.weakPassword }
+        let salt = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+        let hash = try Self.passwordHash(password, salt: salt, rounds: 600_000)
+        try db.write { db in
+            try db.execute(sql: "INSERT INTO accountPassword VALUES(?,?,?,?) ON CONFLICT(userID) DO UPDATE SET salt=excluded.salt,hash=excluded.hash,rounds=excluded.rounds",
+                           arguments: [userID,salt,hash,600_000])
+        }
+    }
+
+    private static func passwordHash(_ password: String, salt: Data, rounds: UInt32) throws -> Data {
+        var result = [UInt8](repeating: 0, count: 32)
+        let secret = Array(password.utf8)
+        let status = secret.withUnsafeBytes { passwordBytes in
+            salt.withUnsafeBytes { saltBytes in
+                CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2),
+                    passwordBytes.baseAddress!.assumingMemoryBound(to: Int8.self), secret.count,
+                    saltBytes.baseAddress!.assumingMemoryBound(to: UInt8.self), salt.count,
+                    CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), rounds, &result, result.count)
+            }
+        }
+        guard status == kCCSuccess else { throw HostAccountError.unavailable }
+        return Data(result)
+    }
+
+    func passwordLogin(email rawEmail: String, password: String, peer: String, now: Date) throws -> HostUser {
+        guard let email = Self.normalizeEmail(rawEmail), !password.isEmpty, password.utf8.count <= 1024 else { throw HostAccountError.invalidCredentials }
+        let peerHash = GrantStore.hash(peer)
+        // Persist attempts before doing expensive hashing; limits survive host restarts.
+        let row: Row? = try db.write { db in
+            try db.execute(sql: "DELETE FROM passwordAttempt WHERE createdAt<?", arguments: [now.addingTimeInterval(-900)])
+            let count = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM passwordAttempt WHERE email=? OR peer=?", arguments: [email,peerHash]) ?? 0
+            guard count < 10 else { throw HostAccountError.throttled }
+            try db.execute(sql: "INSERT INTO passwordAttempt VALUES(?,?,?)", arguments: [email,peerHash,now])
+            return try Row.fetchOne(db, sql: "SELECT accountPassword.* FROM accountPassword JOIN hostUser ON userID=hostUser.id WHERE email=?", arguments: [email])
+        }
+        let salt: Data = row?["salt"] ?? Data(repeating: 0, count: 32)
+        let expected: Data = row?["hash"] ?? Data(repeating: 0, count: 32)
+        let rounds: Int = row?["rounds"] ?? 600_000
+        let actual = try Self.passwordHash(password, salt: salt, rounds: UInt32(rounds))
+        var mismatch: UInt8 = 0
+        for (a,b) in zip(actual,expected) { mismatch |= a ^ b }
+        guard mismatch == 0, actual.count == expected.count, let row,
+              let account = try db.read({ try HostUser.fetchOne($0,key: row["userID"] as String) }), !account.disabled else {
+            throw HostAccountError.invalidCredentials
+        }
+        guard account.approvedAt != nil else { throw HostAccountError.pendingApproval }
+        try db.write { db in
+            try db.execute(sql: "DELETE FROM passwordAttempt WHERE email=? AND peer=?", arguments: [email,peerHash])
+        }
+        return account
+    }
+
     public func user(_ id: String) throws -> HostUser? {
         try db.read { try HostUser.filter(Column("id") == id && Column("disabled") == false && Column("approvedAt") != nil).fetchOne($0) }
+    }
+
+    func disable(_ id: String) throws {
+        try db.write { db in
+            try db.execute(sql: "UPDATE hostUser SET disabled=1 WHERE id=?", arguments: [id])
+        }
     }
 
     func usersForAdministration() throws -> [HostUser] {

@@ -119,6 +119,7 @@ public struct RemoteManifest: Codable, Sendable {
 }
 
 public struct RemoteMe: Codable, Sendable {
+    public var studioWideAccess: Bool? = nil
     public var accountID: String? = nil
     public var canApproveAccounts: Bool? = nil
     public var canManageCurrentProject: Bool? = nil

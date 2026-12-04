@@ -7,6 +7,7 @@ import StradaMAMMedia
 
 /// Shared by both listeners. Only the review player sees these expendable files.
 final class BrowserPlayback: @unchecked Sendable {
+    enum Profile: String { case standard; case compactV1 = "compact-v1" }
     enum State { case ready(FileHandle, UInt64), preparing, failed(String) }
     private let directory: URL
     private let queue = OperationQueue()
@@ -21,8 +22,8 @@ final class BrowserPlayback: @unchecked Sendable {
         queue.qualityOfService = .utility
     }
 
-    func file(key: String, input: FileHandle, prepare: Bool) throws -> State {
-        let name = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+    func file(key: String, input: FileHandle, prepare: Bool, profile: Profile = .standard) throws -> State {
+        let name = SHA256.hash(data: Data((profile.rawValue + "|" + key).utf8)).map { String(format: "%02x", $0) }.joined()
         let result = directory.appendingPathComponent(name + ".mp4")
         return try lock.withLock {
             if let handle = try? FileHandle(forReadingFrom: result) {
@@ -42,7 +43,7 @@ final class BrowserPlayback: @unchecked Sendable {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             pending.insert(name)
             queue.addOperation { [self] in
-                let success = encode(input, to: result, tools: tools)
+                let success = encode(input, to: result, tools: tools, profile: profile)
                 lock.withLock {
                     pending.remove(name)
                     if !success { failures[name] = Date().addingTimeInterval(60) }
@@ -52,7 +53,7 @@ final class BrowserPlayback: @unchecked Sendable {
         }
     }
 
-    private func encode(_ input: FileHandle, to output: URL, tools: FFmpegTools) -> Bool {
+    private func encode(_ input: FileHandle, to output: URL, tools: FFmpegTools, profile: Profile) -> Bool {
         let partial = directory.appendingPathComponent(UUID().uuidString + ".partial")
         defer { try? fm.removeItem(at: partial) }
         do {
@@ -65,12 +66,14 @@ final class BrowserPlayback: @unchecked Sendable {
             job.standardInput = input
             job.standardOutput = FileHandle.nullDevice
             job.standardError = FileHandle.nullDevice
+            let videoQuality = profile == .compactV1
+                ? ["-crf","26","-maxrate","1500k","-bufsize","3000k"] : ["-crf","22"]
             job.arguments = ["-nostdin","-v","error","-xerror","-n","-protocol_whitelist","fd",
                              "-format_whitelist","mov,mxf,matroska,webm,avi,mpeg,mpegts,dnxhd,dv,asf,flv,ogg,h264,hevc,mpegvideo,yuv4mpegpipe",
                              "-fd","0","-i","fd:","-map","0:V:0","-map","0:a:0?","-sn","-dn",
                              "-vf","scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1",
-                             "-c:v","libx264","-preset","veryfast","-crf","22","-pix_fmt","yuv420p","-fps_mode","passthrough",
-                             "-c:a","aac","-ac","2","-b:a","160k","-map_metadata","-1","-map_chapters","-1",
+                             "-c:v","libx264","-preset","veryfast"] + videoQuality + ["-pix_fmt","yuv420p","-fps_mode","passthrough",
+                             "-c:a","aac","-ac","2","-b:a",profile == .compactV1 ? "96k" : "160k","-map_metadata","-1","-map_chapters","-1",
                              "-movflags","+faststart","-f","mp4",partial.path]
             try job.run()
             job.waitUntilExit()

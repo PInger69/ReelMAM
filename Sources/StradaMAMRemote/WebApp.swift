@@ -22,7 +22,7 @@ public enum WebApp {
 
     /// Only this origin's own files, no framing, no referrer: a stolen page cannot load anything else.
     public static let securityHeaders: [(String, String)] = [
-        ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+        ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
         ("X-Frame-Options", "DENY"),
         ("Referrer-Policy", "no-referrer"),
         ("X-Content-Type-Options", "nosniff"),
@@ -87,13 +87,20 @@ window.__stradaxrTimecode = timecode;
 
 async function api(path, options = {}) {
   const res = window.samSample ? await window.samSample.request(path, options) : await fetch(scopedURL(path), { credentials: 'same-origin', ...options, headers: { 'X-StradaXR': '1', ...(options.headers || {}) } });
-  if (res.status === 401) throw new AuthError();
+  if (res.status === 401 && !path.startsWith('/v1/auth/')) throw new AuthError();
   return res;
 }
 async function json(path, options) {
   const res = await api(path, options);
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || ('Error ' + res.status));
-  return res.json();
+  const value=await res.json();
+  if(localCopies && (!options?.method || options.method==='GET')) {
+    const full=scopedURL(path);
+    if(/^\/v1\/(projects$|p\/[^/]+\/(bins$|assets(\?|$|\/[^/?]+$)))/.test(full)) {
+      try{await localCopies.metadata(full,value);}catch{} // Disk quotas must not break online use.
+    }
+  }
+  return value;
 }
 
 // ---- state ---------------------------------------------------------------
@@ -113,6 +120,7 @@ async function start() {
     } catch (e) { return signedOut('Could not reach the server.'); }
   }
   try { state.me = await json('/v1/me'); } catch (e) { return signedOut(); }
+  try{await setupLocalCopies();}catch{}
   if(pendingAccountInvite)return showAccountInvitation();
   if (state.me.canManageProjects) {
     if(state.me.accountID && !selectedProject && !studioPage.get('view'))return projectDirectory();
@@ -123,6 +131,7 @@ async function start() {
     switch(studioPage.get('view')) {
       case 'new': return newProject();
       case 'projects': return projectDirectory();
+      case 'local-copies': return localCopiesPage();
       case 'media-status': return mediaStatusPage();
       case 'accounts': if(state.me.canApproveAccounts)return accountApprovalPage();return projectDirectory();
       case 'settings': if(selectedProject && state.me.canManageCurrentProject) return projectSettings(); return projectDirectory();
@@ -143,7 +152,8 @@ async function start() {
   if (state.me?.projectName && !window.samSample) followProjectScan();
 }
 
-function signedOut(message) {
+async function signedOut(message) {
+  await clearLocalCopies();
   collapsePlayer();closeCastBin();clearTimeout(searchTimer);clearTimeout(faceTimer);
   ++faceVersion;++searchVersion;++detailVersion;releasePlayer();
   scrubCache.clear();scrubRequests.clear();
@@ -220,6 +230,7 @@ async function signOut() {
     if (who) who.textContent = 'Could not sign out. Try again.';
     return;
   }
+  await clearLocalCopies();
   state.me = null; signedOut('You are signed out.');
 }
 
@@ -773,14 +784,14 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
       if (!current()) return;
       let target = start ?? 0, preparing = false, usingReview = false, resumePlay = !!(preview || playerReturn);
       const assetPath = '/v1/assets/'+encodeURIComponent(a.id);
-      const path = assetPath+'/playback?input='+input;
+      const path = assetPath+'/playback?input='+input+'&profile=compact-v1';
       async function prepareReview() {
         if (preparing || usingReview || !current()) return;
         preparing = true;
         if (cued) { resumePlay = !video.paused; target = video.currentTime; }
         cued = false; play.disabled = true;
         video.pause();
-        status.textContent = 'Preparing browser playback on the studio host…';
+        status.textContent = input==='proxy'?'Preparing compact review copy on SAM HOST…':'Preparing browser playback on the studio host…';
         try {
           while (current()) {
             const res = await api(path,{method:'POST'});
@@ -789,9 +800,13 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
             if (res.status===428) { await askInitials(); continue; }
             if (!res.ok) throw new Error((await res.json().catch(()=>({}))).error || 'Could not prepare browser playback.');
             usingReview = true; preparing = false;
-            playbackLabel.textContent = {proxy:'Proxy · browser preview',daily:'Daily · browser preview',original:'Source · browser preview'}[input];
+            playbackLabel.textContent = {proxy:'Compact review · 720p',daily:'Daily · browser preview',original:'Source · browser preview'}[input];
             meterInput?.('review-'+input);
-            video.src = scopedURL(path);
+            const playbackURL=input==='proxy'?await cachedPlayback(path,true):scopedURL(path);
+            if(!current()){if(playbackURL.startsWith('blob:'))URL.revokeObjectURL(playbackURL);return;}
+            if(localMediaURL)URL.revokeObjectURL(localMediaURL);
+            localMediaURL=playbackURL.startsWith('blob:')?playbackURL:null;
+            video.src = playbackURL;
             return;
           }
         } catch(err) {
@@ -816,9 +831,13 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
         if (!usingReview && d.canPrepareBrowserPlayback) { void prepareReview(); return; }
         status.textContent = usingReview ? 'The prepared H.264 preview could not play in this browser.' : 'This media could not play. Check its availability or prepare a compatible proxy.';
       });
-      if (reviewOnly) { await prepareReview(); return; }
+      if (reviewOnly || a.mediaKind==='Video') { await prepareReview(); return; }
       const directPath = input === 'proxy' ? '/v1/proxies/'+a.proxy.id : assetPath+'/'+input;
-      video.src = scopedURL(directPath) + (preview ? '#t=' + start + ',' + end : '');
+      let playbackURL;
+      try{playbackURL=input==='proxy'?await cachedPlayback(directPath):scopedURL(directPath);}
+      catch(error){status.textContent=error.message;return;}
+      if(!current())return;
+      video.src = playbackURL + (preview ? '#t=' + start + ',' + end : '');
       status.textContent = '';
     }
   } else status.textContent = a.hasPoster ? unavailableClip(a, d) : '';
@@ -830,7 +849,7 @@ function highlight(text, q) {
   return [text.slice(0, i), h('mark', {}, text.slice(i, i + q.length)), text.slice(i + q.length)];
 }
 
-"""# + faceDetectionJS + faceReviewJS + playbackSupportJS + castBinJS + projectJS + clipReviewJS + accountJS + audioMeterJS + projectDialogueJS + #"""
+"""# + faceDetectionJS + faceReviewJS + playbackSupportJS + castBinJS + projectJS + clipReviewJS + accountJS + localCopiesJS + audioMeterJS + projectDialogueJS + #"""
 
 start();
 })();

@@ -17,10 +17,22 @@ public final class HostAccountService: @unchecked Sendable {
     /// Only this host-configured address can claim pre-account projects after email verification.
     public let ownerEmail: String?
     public let publicURL: URL?
-    public init(users: HostAccountStore, grants: GrantStore, sender: Sender?, installer: URL? = nil, ownerEmail: String? = nil, publicURL: URL? = nil) {
+    public let studioWideAccess: Bool
+    public let manualRegistration: Bool
+    public init(users: HostAccountStore, grants: GrantStore, sender: Sender?, installer: URL? = nil, ownerEmail: String? = nil, publicURL: URL? = nil, studioWideAccess: Bool = false, manualRegistration: Bool = false) {
         self.users = users; self.grants = grants; self.send = sender; self.installer = installer
+        self.manualRegistration = manualRegistration
+        self.studioWideAccess = studioWideAccess
         self.publicURL = publicURL
         self.ownerEmail = ownerEmail.flatMap(HostAccountStore.normalizeEmail)
+    }
+}
+
+extension HostAccountService {
+    func membership(userID: String, projectID: String) throws -> HostAccountStore.ProjectMembership? {
+        guard try users.user(userID) != nil else { return nil }
+        if let explicit = try users.membership(userID: userID, projectID: projectID) { return explicit }
+        return studioWideAccess ? .init(id: "studio-" + userID, role: "editor") : nil
     }
 }
 
@@ -31,14 +43,36 @@ extension RemoteAPI {
             struct Status: Encodable {
                 let configured: Bool, individualSignInRequired: Bool
                 let phoneRequired = false
+                let passwordSignIn: Bool
+                let studioWideAccess: Bool
+                let manualRegistration: Bool
             }
-            return json(Status(configured: accountService?.send != nil, individualSignInRequired: requireAccountSignIn))
+            return json(Status(configured: accountService?.send != nil, individualSignInRequired: requireAccountSignIn, passwordSignIn: accountService != nil, studioWideAccess: accountService?.studioWideAccess == true, manualRegistration: accountService?.manualRegistration == true))
         }
         guard let service = accountService else { return .error(503,"Account sign-in is being configured by the host administrator.") }
         guard request.method == "POST", request.headers["content-type"]?.lowercased().hasPrefix("application/json") == true,
               request.query.isEmpty, request.body.count <= HTTPRequestParser.maxBodyBytes else { return .error(400,"Send account details in a JSON request body.") }
         do {
             switch request.path {
+            case "/v1/auth/reset-password":
+                struct Input: Decodable { let email, code, password: String }
+                let input = try JSONDecoder().decode(Input.self,from:request.body)
+                let user = try service.users.resetPassword(email:input.email,code:input.code,password:input.password,now:now)
+                for session in try grants.all() where session.accountID == user.id { try grants.revoke(id:session.id) }
+                try audit.append(AuditEvent(kind:.admin,editor:user.name,method:"POST",path:"auth/password-reset",detail:user.id),at:now)
+                return try accountSession(user,service:service,now:now)
+            case "/v1/auth/register":
+                guard service.manualRegistration else { return .error(403,"Use email verification to register on this host") }
+                struct Input: Decodable { let name, email, password: String }
+                let input = try JSONDecoder().decode(Input.self, from: request.body)
+                try service.users.registerPassword(name: input.name,email: input.email,password: input.password,peer: peer,now: now)
+                try audit.append(AuditEvent(kind: .admin,method: "POST",path: "auth/registered-pending-approval"),at: now)
+                return json(["status":"pendingApproval"])
+            case "/v1/auth/login":
+                struct Input: Decodable { let email, password: String }
+                let input = try JSONDecoder().decode(Input.self, from: request.body)
+                let user = try service.users.passwordLogin(email: input.email, password: input.password, peer: peer, now: now)
+                return try accountSession(user, service: service, now: now)
             case "/v1/auth/request-code":
                 struct Input: Decodable { let name: String?; let email: String }
                 struct Reply: Encodable { let challenge: String; let expiresIn: Int }
@@ -48,10 +82,15 @@ extension RemoteAPI {
                 try audit.append(AuditEvent(kind: .admin, method: "POST", path: "auth/code-requested", detail: id), at: now)
                 return json(Reply(challenge: id, expiresIn: 600))
             case "/v1/auth/verify-code":
-                struct Input: Decodable { let challenge, code: String; let name: String? }
+                struct Input: Decodable { let challenge, code: String; let name: String?; let password: String? }
                 struct Reply: Encodable { let user: HostUser }
                 let input = try JSONDecoder().decode(Input.self, from: request.body)
+                if let password = input.password, password.count < 8 || password.utf8.count > 1024 { throw HostAccountError.weakPassword }
                 var user = try service.users.verify(challenge: input.challenge, code: input.code, name: input.name, now: now)
+                if let password = input.password {
+                    try service.users.setPassword(password, userID: user.id)
+                    for session in try grants.all() where session.accountID == user.id { try grants.revoke(id: session.id) }
+                }
                 if user.approvedAt == nil {
                     guard user.email == service.ownerEmail else {
                         return json(["status":"pendingApproval"])
@@ -61,24 +100,29 @@ extension RemoteAPI {
                     guard let approved = try service.users.user(user.id) else { throw HostAccountError.forbidden }
                     user = approved
                 }
-                if user.email == service.ownerEmail, let projects {
-                    for project in try projects.projects() where try !service.users.projectHasOwner(project.id) {
-                        try service.users.assignOwner(userID: user.id, projectID: project.id)
-                    }
-                }
-                let session = try grants.invite(name: user.name, expiresAt: now.addingTimeInterval(30*86400),
-                                                now: now, accountID: user.id, initials: user.sessionInitials)
-                try audit.append(AuditEvent(kind: .admin, grantID: session.grant.id, editor: user.name,
-                                           method: "POST", path: "auth/verified", detail: user.id), at: now)
-                var response = json(Reply(user: user))
-                response.headers.append(("Set-Cookie", sessionCookie(session.token, maxAge: 30*86400)))
-                return response
+                return try accountSession(user, service: service, now: now)
             default: return .error(404,"Unknown account action")
             }
         } catch let error as HostAccountError {
-            let status = error == .throttled ? 429 : error == .unavailable ? 503 : 400
+            let status = error == .throttled ? 429 : error == .unavailable ? 503 : error == .invalidCredentials ? 401 : error == .pendingApproval ? 403 : 400
             return .error(status,error.localizedDescription)
         } catch { return .error(400,"The account request could not be completed. Please retry.") }
+    }
+
+    private func accountSession(_ user: HostUser, service: HostAccountService, now: Date) throws -> HTTPResponse {
+        if user.email == service.ownerEmail, let projects {
+            for project in try projects.projects() where try !service.users.projectHasOwner(project.id) {
+                try service.users.assignOwner(userID: user.id, projectID: project.id)
+            }
+        }
+        let session = try grants.invite(name: user.name, expiresAt: now.addingTimeInterval(30*86400),
+                                       now: now, accountID: user.id, initials: user.sessionInitials)
+        try audit.append(AuditEvent(kind: .admin, grantID: session.grant.id, editor: user.name,
+                                   method: "POST", path: "auth/verified", detail: user.id), at: now)
+        struct Reply: Encodable { let user: HostUser }
+        var response = json(Reply(user: user))
+        response.headers.append(("Set-Cookie", sessionCookie(session.token, maxAge: 30*86400)))
+        return response
     }
 
     func accountAuthenticatedRoute(_ request: HTTPRequest, grant: EditorGrant) throws -> HTTPResponse? {
@@ -86,12 +130,22 @@ extension RemoteAPI {
         guard let accountID = grant.accountID, let service = accountService,
               let user = try service.users.user(accountID) else { return .error(403,"Register and verify your email before downloading S.A.M.") }
         if request.path == "/v1/account" { return json(user) }
+        if request.path == "/v1/account/disable" {
+            guard user.email == service.ownerEmail, request.method == "POST", request.query.isEmpty,
+                  request.headers["content-type"]?.hasPrefix("application/json") == true else { return .error(403,"Host administrator access required") }
+            struct Input: Decodable { let userID: String }
+            let input = try JSONDecoder().decode(Input.self, from: request.body)
+            guard input.userID != user.id else { return .error(400,"Cannot disable your own administrator account") }
+            try service.users.disable(input.userID)
+            for session in try grants.all() where session.accountID == input.userID { try grants.revoke(id: session.id) }
+            return json(["disabled":true])
+        }
         if request.path == "/v1/account/approvals" {
             guard user.email == service.ownerEmail else { return .error(403,"Host administrator access required") }
             if request.method == "GET" {
-                struct Entry: Encodable { let id, name, email: String; let approved: Bool; let roots: [String] }
+                struct Entry: Encodable { let id, name, email: String; let approved: Bool; let emailVerified: Bool; let roots: [String] }
                 let entries = try service.users.usersForAdministration().filter { $0.id != user.id }.map { entry in
-                    Entry(id: entry.id, name: entry.name, email: entry.email, approved: entry.approvedAt != nil,
+                    Entry(id: entry.id, name: entry.name, email: entry.email, approved: entry.approvedAt != nil, emailVerified: entry.emailVerified,
                           roots: try service.users.sourceRoots(for: entry.id))
                 }
                 return json(entries)

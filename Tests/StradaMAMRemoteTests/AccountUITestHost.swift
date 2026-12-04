@@ -22,7 +22,7 @@ import StradaMAMCore
         let outbox=root.appendingPathComponent("TEST-ONLY-OUTBOX.json")
         api.accountService=HostAccountService(users:users,grants:grants,sender:{_,email,code in
             try JSONEncoder().encode(["email":email,"code":code]).write(to:outbox,options:.atomic)
-        },installer:pkg,ownerEmail:"owner@example.test",publicURL:URL(string:"https://sam.example.test"))
+        },installer:pkg,ownerEmail:"owner@example.test",publicURL:URL(string:"https://sam.example.test"),studioWideAccess:ProcessInfo.processInfo.environment["SAM_STUDIO_ACCOUNT_UI"] == "1")
         api.requireAccountSignIn=true
         let server=RemoteServer(api:api,port:0,loopbackOnly:true)
         let port=try await server.start();defer{server.stop()}
@@ -33,6 +33,7 @@ import StradaMAMCore
             let challenge = try users.requestCode(name:"Test Owner",email:"owner@example.test",peer:"fixture",now:setupTime) { _,_,value in code=value }
             let owner = try users.verify(challenge:challenge,code:code,now:setupTime)
             try users.approve(owner.id)
+            if ProcessInfo.processInfo.environment["SAM_STUDIO_ACCOUNT_UI"] == "1" { try users.setPassword("fixture owner password",userID:owner.id) }
             let project = try registry.create(name:"Ingest QA",customer:"")
             try users.assignOwner(userID:owner.id,projectID:project.id)
             let projectCatalog = try registry.catalog(project.id)

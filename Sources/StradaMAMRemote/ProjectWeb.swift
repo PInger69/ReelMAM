@@ -136,6 +136,7 @@ function workspaceSidebar({active='clips', projectName=null, libraryNav=null}={}
   const studio=owner?h('nav',{'aria-label':'Studio',class:'workspace-global'},
     workspaceProjectTree(active),
     me.canApproveAccounts?workspaceLink('Manage Users','accounts',null,active==='accounts','♙'):null,
+    me.accountID?workspaceLink('Local copies','local-copies',null,active==='local-copies','↓'):null,
     workspaceLink('Media Status','media-status',null,active==='media-status','◫'),
     !me.accountID?h('a',{class:'workspace-link',href:'/'},h('span',{class:'workspace-symbol','aria-hidden':'true'},'▤'),'Studio Library'):null,
     me.accountID?h('a',{class:'workspace-link',href:'/v1/downloads/desktop'},h('span',{class:'workspace-symbol','aria-hidden':'true'},'↓'),'Download Desktop App'):null):null;
@@ -212,7 +213,7 @@ async function newProject() {
       location.assign(projectLink('settings',p.id));}
     catch(err){problem.textContent=err.message;save.disabled=false;}
   }},h('label',{},'Project name',name),h('label',{},'Customer (optional)',customer),
-    h('p',{class:'dim'},state.me.accountID?'Only you have access until you invite someone.':'Only the studio owner has access until you invite someone.'),h('div',{class:'row'},save,h('a',{class:'workspace-secondary',href:projectLink('projects')},'Cancel')),problem));
+    h('p',{class:'dim'},state.me.studioWideAccess?'All approved studio users will have editor access.':state.me.accountID?'Only you have access until you invite someone.':'Only the studio owner has access until you invite someone.'),h('div',{class:'row'},save,h('a',{class:'workspace-secondary',href:projectLink('projects')},'Cancel')),problem));
   name.focus();
 }
 async function projectDirectory() {

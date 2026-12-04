@@ -193,8 +193,10 @@ extension RemoteAPI {
         default: return .error(404, "Media unavailable")
         }
         let key = [activeProject?.id ?? "studio", id, asset.editorSourceRevision ?? "", validator].joined(separator: "|")
+        let compact = request.query["profile"] == "compact-v1"
+        guard request.query["profile"] == nil || (compact && ["proxy","original","daily"].contains(request.query["input"] ?? "")) else { return .error(400,"Unknown review profile") }
         let prepare = request.method == "POST"
-        switch try cache.file(key: key, input: input, prepare: prepare) {
+        switch try cache.file(key: key, input: input, prepare: prepare, profile: compact ? .compactV1 : .standard) {
         case .preparing: return HTTPResponse(status: 202, headers: [("Retry-After","2"), ("Cache-Control","no-store")])
         case .failed(let message): return .error(503, message)
         case .ready(let handle, let size):
@@ -203,7 +205,7 @@ extension RemoteAPI {
             guard fstat(handle.fileDescriptor, &st) == 0 else { return .error(404, "Preview unavailable") }
             let file = ServablePath(path: "", size: size, modified: 0, inode: st.st_ino)
             return mediaResponse(file: file, handle: handle, tag: "\"review-\(st.st_ino)-\(size)\"", mime: "video/mp4",
-                                 name: "Browser preview.mp4", asset: asset, request: request)
+                                 name: compact ? "Compact review.mp4" : "Browser preview.mp4", asset: asset, request: request)
         }
     }
 

@@ -190,7 +190,7 @@ jobs:
           ls -la demo
           STRADAMAM_DEMO_MEDIA="$PWD/demo" "build/Build/Products/Debug/S.A.M.app/Contents/MacOS/S.A.M" > app.log 2>&1 &
           sleep 40
-          osascript -e 'tell application "StradaXR A.I. MAM" to activate' || true
+          osascript -e 'tell application id "com.stradaxr.mam" to activate' || true
           sleep 5
           screencapture -x shots/app.png
           tail -n 20 app.log || true

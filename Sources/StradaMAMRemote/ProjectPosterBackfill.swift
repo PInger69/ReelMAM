@@ -59,6 +59,10 @@ actor ProjectPosterBackfill {
                     } catch {
                         NSLog("S.A.M. proxy thumbnail %@: %@", asset.id, error.localizedDescription)
                     }
+                    if let file = try? catalog.proxies(forAsset: asset.id).sorted(by: RemoteAPI.preferredProxy)
+                        .lazy.compactMap({ RemoteAPI.servable($0, in: catalog, roots: roots) }).first {
+                        await ThumbnailScrub.shared.prewarm(for: asset, path: file.path, revision: file.posterRevision)
+                    }
                     state.after = asset.id
                     progress[key] = state
                 }

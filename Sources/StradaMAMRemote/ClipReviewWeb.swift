@@ -221,8 +221,8 @@ function loadScrubFrames(asset) {
     const valid = frames.slice(0,12).filter(frame=>Number.isFinite(frame?.seconds) && frame.seconds>=0 &&
       typeof frame.jpeg==='string' && frame.jpeg.length>0 && frame.jpeg.length<=160000).sort((a,b)=>a.seconds-b.seconds);
     if(valid.length && scrubRequests.get(key)===request) {
-      scrubCache.set(key,{frames:valid,expires:Date.now()+300000});
-      if(scrubCache.size>24)scrubCache.delete(scrubCache.keys().next().value);
+      scrubCache.set(key,{frames:valid,expires:Date.now()+1800000});
+      if(scrubCache.size>300)scrubCache.delete(scrubCache.keys().next().value);
     }
     return valid;
   }).finally(()=>{
@@ -231,9 +231,39 @@ function loadScrubFrames(asset) {
   scrubRequests.set(key,request);
   return request;
 }
+// Fetches the strips of the thumbnails on screen, one at a time, so a hover finds them waiting.
+const scrubWarmQueue = new Map(), scrubWarmAssets = new WeakMap();
+let scrubWarming = false;
+async function warmScrubStrips() {
+  if(scrubWarming)return;
+  scrubWarming=true;
+  try {
+    while(scrubWarmQueue.size) {
+      const [poster,asset]=scrubWarmQueue.entries().next().value;
+      scrubWarmQueue.delete(poster);
+      for(let tries=0;tries<20 && poster.isConnected;tries++) {
+        const received=await loadScrubFrames(asset);
+        if(!received.retryAfter)break;
+        await sleep(received.retryAfter);
+      }
+    }
+  } catch {
+    scrubWarmQueue.clear(); // Hovering still asks, and reports a lost session.
+  } finally {scrubWarming=false}
+}
+const scrubWarmObserver = globalThis.IntersectionObserver ? new IntersectionObserver(entries=>{
+  for(const {target,isIntersecting} of entries) {
+    if(isIntersecting)scrubWarmQueue.set(target,scrubWarmAssets.get(target));
+    else scrubWarmQueue.delete(target);
+  }
+  void warmScrubStrips();
+},{rootMargin:'200px'}) : null;
 function addThumbnailScrubbing(poster, asset) {
   if(asset.mediaKind!=='Video' || !(asset.durationSeconds>0) || window.samSample)return;
   const audioMeter=thumbnailAudioMeter(poster,asset);
+  if(scrubWarmObserver && (asset.proxy || asset.hasRegisteredProxy!==false)) {
+    scrubWarmAssets.set(poster,asset); scrubWarmObserver.observe(poster);
+  }
   let sequence=0, pointerX, key, timer, frames, shown, preview, label, cursor;
   function clearPreview() {
     ++sequence; clearTimeout(timer);

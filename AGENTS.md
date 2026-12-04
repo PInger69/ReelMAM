@@ -39,8 +39,8 @@ A registered user on 10.1.0.0/23 plays media from the first of these that is ava
 Playback from the workstation's own mounts is a requirement that is not yet implemented.
 
 Clients maintain account-specific, bounded local
-metadata and compact review caches; they never copy the live host SQLite database. LAN and remote video
-review use the compact-v1 delivery profile. Editorial proxy downloads preserve their identity and quality.
+metadata and compact review caches; they never copy the live host SQLite database. Video starts at once: an already
+prepared compact-v1 review, otherwise the verified proxy while the review is prepared behind it. Editorial proxy downloads preserve their identity and quality.
 Manual registration requires administrator approval and no email code. Email-based recovery requires a tested
 sender; administrator-assisted owner recovery uses a five-minute, single-use reset code, followed by the
 user entering their new password locally. Never introduce a shared default login or reusable bypass code.

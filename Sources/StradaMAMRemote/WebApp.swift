@@ -832,7 +832,18 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
         if (!usingReview && d.canPrepareBrowserPlayback) { void prepareReview(); return; }
         status.textContent = usingReview ? 'The prepared H.264 preview could not play in this browser.' : 'This media could not play. Check its availability or prepare a compatible proxy.';
       });
-      if (reviewOnly || a.mediaKind==='Video') { await prepareReview(); return; }
+      // A review copy that is already made plays at once. Otherwise the proxy itself streams now
+      // and the review copy is made behind it; a proxy this browser cannot play falls back above.
+      let reviewFirst = reviewOnly || (a.mediaKind==='Video' && input!=='proxy');
+      if (!reviewFirst && a.mediaKind==='Video') {
+        try {
+          const made = (await api(path,{method:'HEAD',cache:'no-store'})).status;
+          if (made===428 && current()) await askInitials();
+          reviewFirst = made===200;
+        } catch {}
+        if (!current()) return;
+      }
+      if (reviewFirst) { await prepareReview(); return; }
       const directPath = input === 'proxy' ? '/v1/proxies/'+a.proxy.id : assetPath+'/'+input;
       let playbackURL;
       try{playbackURL=input==='proxy'?await cachedPlayback(directPath):scopedURL(directPath);}
@@ -840,6 +851,7 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
       if(!current())return;
       video.src = playbackURL + (preview ? '#t=' + start + ',' + end : '');
       status.textContent = '';
+      if (a.mediaKind==='Video' && d.canPrepareBrowserPlayback) void makeReviewBehind(path,()=>current() && !preparing && !usingReview);
     }
   } else status.textContent = a.hasPoster ? unavailableClip(a, d) : '';
 }

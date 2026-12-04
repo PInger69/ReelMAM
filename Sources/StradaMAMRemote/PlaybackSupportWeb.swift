@@ -71,6 +71,17 @@ function saveCopyInBackground(cache,path) {
   const controller=backgroundCopy=new AbortController();
   cache.proxy(path,(p,o)=>api(p,o),controller.signal).catch(()=>{});
 }
+// Has the host make the compact review while the proxy plays, then keeps a local copy of it.
+async function makeReviewBehind(path,current) {
+  try {
+    for(let tries=0;tries<300 && current();tries++) {
+      const res=await api(path,{method:'POST'});
+      if(res.status===202){await sleep(2000);continue;}
+      if(res.ok && localCopies)saveCopyInBackground(localCopies,scopedURL(path));
+      return;
+    }
+  } catch {} // The proxy is already playing.
+}
 async function cachedPlayback(path, save=false) {
   if(!localCopies)return scopedURL(path);
   // Only already downloaded proxies block playback for a local lookup. First views stream normally.
@@ -96,7 +107,7 @@ async function localCopiesPage() {
   let controller=null;
   const cancel=h('button',{hidden:true,onclick:()=>controller?.abort()},'Stop download');
   const clear=h('button',{onclick:async()=>{controller?.abort();backgroundCopy?.abort();await cache.clear();feedback.textContent='Local copies cleared.';}},'Clear local copies');
-  projectFrame('Local copies',h('p',{},'Metadata you browse is saved on this Mac. Video playback saves compact 720p review copies (H.264, up to 1.5 Mb/s, 96 kb/s stereo). Download a project below to prepare its review copies in advance. Host access is checked before playback; this version still requires a connection. Edits are saved to SAM HOST.'),
+  projectFrame('Local copies',h('p',{},'Metadata you browse is saved on this Mac. Video playback saves compact 720p review copies (H.264, up to 1.5 Mb/s, 96 kb/s stereo) once SAM HOST has made them. Download a project below to prepare its review copies in advance. Host access is checked before playback; this version still requires a connection. Edits are saved to SAM HOST.'),
     h('label',{},'Cache limit (GB)',limit),save,clear,cancel,feedback,list);
   try {
     feedback.textContent=bytes(await cache.usage())+' stored on this device.';

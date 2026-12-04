@@ -157,6 +157,11 @@ jobs:
           ditto -c -k --keepParent "$INGEST" dist/StradaXR-Ingest.zip
           # The installers, unsigned here; the Release workflow signs and notarizes them.
           scripts/package-mac.sh --out dist
+          # The desktop client for editors' Macs (S.A.M. Client plus StradaXR Ingest in one .pkg), unsigned here.
+          if ! scripts/package-client.sh dist; then
+            grep -E "error:|BUILD FAILED" dist/client-build.log | sort -u | head -50
+            exit 1
+          fi
           # The ingest client: a command-line program built from the same package.
           swift build -c release --product stradaxr-ingest
           cp "$(swift build -c release --show-bin-path)/stradaxr-ingest" dist/stradaxr-ingest

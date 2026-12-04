@@ -1,0 +1,873 @@
+// Apple platforms only: this code is built on CryptoKit, Network and Security.
+#if canImport(CryptoKit) && canImport(Network)
+import Foundation
+
+/// The editors' browser app: one small page served by the mini itself, with no outside
+/// libraries and nothing to install. It only ever builds the page with `textContent`, never
+/// as HTML, because clip names, notes and dialogue are data from the library, not trusted markup.
+public enum WebApp {
+    public struct Asset: Sendable {
+        public var path: String
+        public var contentType: String
+        public var body: String
+    }
+
+    /// Everything a signed-out visitor can fetch: the app itself, which holds no library data.
+    public static let assets: [String: Asset] = [
+        "/": Asset(path: "/", contentType: "text/html; charset=utf-8", body: html),
+        "/join": Asset(path: "/join", contentType: "text/html; charset=utf-8", body: html),
+        "/app.css": Asset(path: "/app.css", contentType: "text/css; charset=utf-8", body: css + projectCSS + audioMeterCSS + projectDialogueCSS),
+        "/app.js": Asset(path: "/app.js", contentType: "text/javascript; charset=utf-8", body: js),
+    ]
+
+    /// Only this origin's own files, no framing, no referrer: a stolen page cannot load anything else.
+    public static let securityHeaders: [(String, String)] = [
+        ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+        ("X-Frame-Options", "DENY"),
+        ("Referrer-Policy", "no-referrer"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Cache-Control", "no-cache"),
+    ]
+
+    static let html = #"""
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>S.A.M. · StradaXR</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div id="app"></div>
+<script src="/app.js"></script>
+</body>
+</html>
+"""#
+
+    static let js = #"""
+(() => {
+'use strict';
+const app = document.getElementById('app');
+
+// ---- small helpers -------------------------------------------------------
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) e.setAttribute(k, (k === 'src' || k === 'href') ? scopedURL(String(v)) : v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) e.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  return e;
+}
+const icon = name => h('span', { class: 'icon ' + name, 'aria-hidden': 'true' });
+// URLComponents on the studio host expects RFC 3986 query encoding, including %20 for a space.
+const queryString = params => new URLSearchParams(params).toString().replace(/\+/g, '%20');
+const pad = n => String(n).padStart(2, '0');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function bytes(n) { const u = ['B','KB','MB','GB','TB']; let i = 0; while (n >= 1000 && i < 4) { n /= 1000; i++; } return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + ' ' + u[i]; }
+function clock(s) { s = Math.max(0, s); return pad(Math.floor(s / 3600)) + ':' + pad(Math.floor(s / 60) % 60) + ':' + pad(Math.floor(s) % 60); }
+class AuthError extends Error {}
+
+// Frame count to SMPTE timecode, with drop-frame for 29.97 / 59.94 (the same arithmetic the app uses).
+function timecode(frames, num, den, drop) {
+  const fps = Math.round(num / den);
+  let n = Math.max(0, Math.round(frames));
+  if (drop && (fps === 30 || fps === 60)) {
+    const d = fps === 30 ? 2 : 4, per10 = fps * 600 - d * 9, perMin = fps * 60 - d;
+    const tens = Math.floor(n / per10), rest = n % per10;
+    n += 9 * d * tens + (rest > d ? d * Math.floor((rest - d) / perMin) : 0);
+  }
+  const f = n % fps, s = Math.floor(n / fps) % 60, m = Math.floor(n / fps / 60) % 60, hr = Math.floor(n / fps / 3600) % 24;
+  return pad(hr) + ':' + pad(m) + ':' + pad(s) + (drop ? ';' : ':') + pad(f);
+}
+window.__stradaxrTimecode = timecode;
+
+async function api(path, options = {}) {
+  const res = window.samSample ? await window.samSample.request(path, options) : await fetch(scopedURL(path), { credentials: 'same-origin', ...options, headers: { 'X-StradaXR': '1', ...(options.headers || {}) } });
+  if (res.status === 401 && !path.startsWith('/v1/auth/')) throw new AuthError();
+  return res;
+}
+async function json(path, options) {
+  const res = await api(path, options);
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || ('Error ' + res.status));
+  const value=await res.json();
+  if(localCopies && (!options?.method || options.method==='GET')) {
+    const full=scopedURL(path);
+    if(/^\/v1\/(projects$|p\/[^/]+\/(bins$|assets(\?|$|\/[^/?]+$)))/.test(full)) {
+      // Not awaited: writes queue behind a video copy. Disk quotas must not break online use.
+      localCopies.metadata(full,value).catch(()=>{});
+    }
+  }
+  return value;
+}
+
+// ---- state ---------------------------------------------------------------
+const state = { me: null, bins: [], binId: '', day: '', q: '', page: null, selected: null, detail: null, sortDown: false };
+
+// ---- sign in -------------------------------------------------------------
+async function start() {
+  let token = location.hash.length > 1 ? decodeURIComponent(location.hash.slice(1)) : '';
+  if(token.startsWith('invite=')){pendingAccountInvite=token.slice(7);token='';history.replaceState(null,'','/?view=invite');}
+  if (token) {
+    // The invite's token travels in the part of the address that is never sent to the server.
+    // Swap it for a cookie the page cannot read, and take it out of the address bar.
+    try {
+      const res = await fetch('/v1/session', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'X-StradaXR': '1' }, credentials: 'same-origin' });
+      history.replaceState(null, '', '/'+location.search);
+      if (!res.ok) return signedOut(res.status === 401 ? 'This invite is not valid any more. Ask for a new one.' : 'Could not sign in.');
+    } catch (e) { return signedOut('Could not reach the server.'); }
+  }
+  try { state.me = await json('/v1/me'); } catch (e) { return signedOut(); }
+  try{await setupLocalCopies();}catch{}
+  if(pendingAccountInvite)return showAccountInvitation();
+  if (state.me.canManageProjects) {
+    if(state.me.accountID && !selectedProject && !studioPage.get('view'))return projectDirectory();
+    if(selectedProject) {
+      try { state.me=await json('/v1/p/'+encodeURIComponent(selectedProject)+'/me'); }
+      catch(err){return projectFrame('Project unavailable',h('p',{},err.message));}
+    }
+    switch(studioPage.get('view')) {
+      case 'new': return newProject();
+      case 'projects': return projectDirectory();
+      case 'local-copies': return localCopiesPage();
+      case 'media-status': return mediaStatusPage();
+      case 'accounts': if(state.me.canApproveAccounts)return accountApprovalPage();return projectDirectory();
+      case 'settings': if(selectedProject && state.me.canManageCurrentProject) return projectSettings(); return projectDirectory();
+      case 'ingest': if(selectedProject && state.me.canManageCurrentProject) return projectIngest(); return projectDirectory();
+    }
+
+  }
+  if (!state.me.initials && !(state.me.canManageProjects && state.me.projectName)) await askInitials();
+  await loadBins();
+  buildLayout();
+  if(studioPage.get('view')==='faces' && state.me.canNameFaces) {
+    setFaceView(true);
+    if(studioPage.get('review')==='labels') reviewFaceMatches(null,'','',studioPage.get('asset'));
+  }
+  else await loadClips();
+  if(studioPage.get('view')==='cast')await enterCastBin();
+  if(compactReview.matches && history.state?.samClip && document.getElementById('detail'))await openClip(history.state.samClip);
+  if (state.me?.projectName && !window.samSample) followProjectScan();
+}
+
+async function signedOut(message) {
+  await clearLocalCopies();
+  collapsePlayer();closeCastBin();clearTimeout(searchTimer);clearTimeout(faceTimer);
+  ++faceVersion;++searchVersion;++detailVersion;releasePlayer();
+  scrubCache.clear();scrubRequests.clear();
+  clearAudioPeakCache();
+  return openAccountAccess(message);
+}
+
+let pendingInitials;
+function askInitials() {
+  if (pendingInitials) return pendingInitials;
+  pendingInitials = new Promise(resolve => {
+    const input = h('input', { maxlength: '4', placeholder: 'e.g. MR', autocomplete: 'off', class: 'initials', 'aria-label': 'Initials' });
+    const error = h('div', { class: 'bad' });
+    const go = h('button', { class: 'primary', onclick: async () => {
+      try {
+        const updated = await json('/v1/me/initials?value=' + encodeURIComponent(input.value), { method: 'POST' });
+        state.me.initials = updated.initials;
+        modal.remove(); pendingInitials = null; resolve();
+      } catch (e) { error.textContent = e.message; }
+    } }, 'Lock In Initials');
+    const modal = h('div', { class: 'modal' }, h('div', { class: 'card' },
+      h('h2', {}, 'Choose your initials'),
+      h('p', { class: 'dim' }, 'Two to four letters. They are locked to you now and name you in the activity log. Only the owner can change them.'),
+      error, h('div', { class: 'row' }, input, go)));
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
+    document.body.append(modal); input.focus();
+  });
+  return pendingInitials;
+}
+
+// ---- layout --------------------------------------------------------------
+let searchTimer;
+const nothingChosen = () => h('div', { class: 'empty' }, icon('film'), h('strong', {}, 'No Clip Selected'), 'Select a clip to preview it. Double-click to open the player.');
+function buildLayout() {
+  const search = h('input', { type: 'search', placeholder: 'Search footage or dialogue', 'aria-label': 'Search footage, dialogue and visual moments', oninput: e => {
+    if(e.target.value.trim()!==state.q && clipBatch.scope!=null) {
+      clipBatch.scope=null; clearClipBatch();
+    }
+    clearTimeout(searchTimer); searchTimer = setTimeout(() => {
+      const query=e.target.value.trim();
+      if (query !== state.q && state.selected) clearClip();
+      state.q=query;
+      if (faceView) setFaceView(false);
+      loadClips();
+    },250);
+  } });
+  search.addEventListener('keydown',e=>{
+    if(e.key!=='Enter') return;
+    const m=search.value.trim().match(/^(?:find(?: me)? |show(?: me)? )?(?:all )?clips (?:with|containing) (?:both )?(.+?)[.?!]?$/i);
+    if(m) {e.preventDefault(); clearTimeout(searchTimer); enterCastBin(null,m[1].split(/\s+and\s+|\s*,\s*/i).map(n=>n.trim()));}
+  });
+  const day = h('input', { hidden:!!window.samSample, type: 'date', title: 'Shoot day', 'aria-label': 'Shoot day', onchange: e => { state.day = e.target.value; loadClips(); } });
+  const me = state.me;
+  app.replaceChildren(h('div', { class: 'window' },
+    workspaceSidebar({active:['cast','faces'].includes(studioPage.get('view'))?studioPage.get('view'):'clips',projectName:me.projectName,libraryNav:h('nav',{id:'side','aria-label':'Clip collections'})}),
+    h('section', { class: 'content' },
+      h('header', { class: 'toolbar' },
+        h('div', { class: 'titles' }, h('h1', { id: 'title' }, 'All Clips'), h('div', { class: 'sub', id: 'subtitle' }, ''),
+          me.projectName ? h('div',{class:'sub',id:'project-scan-status',role:'status'}) : null),
+        day, h('div', { class: 'search' }, search)),
+      reviewToolbar(),clipBatchToolbar(),
+      h('div', { class: 'list' }, h('section',{id:'cast-bin'}), h('section', {class:'faces', id:'faces', hidden:''}), h('div', { id: 'visual' }), h('div', { id: 'main' }))),
+    h('aside', { class: 'inspector', id: 'detail', 'aria-label': 'Clip' }, nothingChosen())));
+  drawBins();
+  if (me.canNameFaces) refreshFaces();
+}
+
+async function signOut() {
+  try {
+    const res = await api('/v1/session/end', { method: 'POST', cache: 'no-store' });
+    if (!res.ok) throw new Error();
+  } catch {
+    const who = document.querySelector('.account .who');
+    if (who) who.textContent = 'Could not sign out. Try again.';
+    return;
+  }
+  await clearLocalCopies();
+  state.me = null; signedOut('You are signed out.');
+}
+
+// ---- bins ----------------------------------------------------------------
+async function loadBins() { try { state.bins = await json('/v1/bins'); } catch (e) { state.bins = []; } }
+function drawBins() {
+  const side = document.getElementById('side');
+  const children = id => state.bins.filter(b => (b.parentID || '') === id);
+  const rows = [];
+  const item = (label, kind, id, count, depth) => h('div', { class: 'item d' + Math.min(depth, 4) + (!faceView && (!castBin || castBin.saved?.id===id) && state.binId === id ? ' on' : ''), role: 'button', tabindex: '0',
+    onclick: () => {
+      const saved=state.bins.find(b=>b.id===id);
+      if(saved?.castPeople) { enterCastBin(saved); return; }
+      if(castBin){closeCastBin(); clearClip(); if(state.me.canNameFaces)refreshFaces();}
+      if(faceView)setFaceView(false);
+      clearTimeout(searchTimer); state.q=''; state.day='';
+      document.querySelector('.toolbar input[type=search]').value='';
+      document.querySelector('.toolbar input[type=date]').value='';
+      state.binId=id; drawBins(); loadClips();
+    }, onkeydown: e => { if (e.key === 'Enter') e.currentTarget.click(); } },
+    icon(kind), h('span', { class: 'name' }, label), count == null ? '' : h('span', { class: 'count' }, count));
+  updateWorkspaceNavigation(faceView?'faces':castBin?'cast':'clips');
+  if(!state.me.projectName){
+    rows.push(h('h3', {}, 'Library'), item('All Clips', 'film', '', null, 0));
+    if(!state.me.canManageProjects)rows.push(h('button',{class:'item'+(castBin && !castBin.saved?' on':''),onclick:()=>enterCastBin()},icon('smart'),'Cast bins'));
+  }
+  if (!state.me.projectName && !state.me.canManageProjects && state.me.canNameFaces) rows.push(h('button', {class:'item' + (faceView ? ' on' : ''), onclick: () => setFaceView(true)}, 'Find faces'));
+  if (state.bins.length) rows.push(h('h3', {}, 'Bins'));
+  const walk = (parent, depth) => children(parent).forEach(b => { rows.push(item(b.name, b.isSmart ? 'smart' : 'folder', b.id, b.count, depth)); walk(b.id, depth + 1); });
+  walk('', 0);
+  side.replaceChildren(...rows);
+}
+
+// ---- clip table ----------------------------------------------------------
+let searchVersion = 0, detailVersion = 0, upgradeIdleInspector;
+function visualMatches(result, title, select = m => openClip(m.assetID, m.seconds)) {
+  const buttons = result.moments.map(m => h('button', { class: 'moment', onclick: () => select(m) },
+    h('img', { src: 'data:image/jpeg;base64,' + m.thumbnail, alt: '', loading: 'lazy' }),
+    h('span', {}, h('strong', {}, m.fileName), h('small', {}, m.timecode))));
+  return [h('h3', {}, buttons.length ? title + ' (' + buttons.length + ')' : title),
+    result.message ? h('p', { class: 'dim', role: 'status' }, result.message) : h('div', { class: 'moments' }, buttons)];
+}
+async function loadVisual(params, version) {
+  const box = document.getElementById('visual');
+  box.replaceChildren();
+  if (!state.q || (state.me?.projectName && !state.me.initials)) return;
+  box.textContent = 'Searching visual moments…';
+  try {
+    const result = await json('/v1/visual-search?' + queryString(params));
+    if (version !== searchVersion || !box.isConnected) return;
+    box.replaceChildren(...visualMatches(result, 'Visual matches'));
+  } catch (e) {
+    if (version !== searchVersion || !box.isConnected) return;
+    if (e instanceof AuthError) return signedOut();
+    box.textContent = 'Visual search unavailable.';
+  }
+}
+// Poll the current project without fetching proxy files or resetting the player.
+function followProjectScan() {
+  const status = document.getElementById('project-scan-status');
+  if (!status) return;
+  let timer, checking = false, lastPosterRevision, lastRemoval, lastAvailabilityCheck = 0;
+  async function update() {
+    clearTimeout(timer);
+    if (!status.isConnected) { document.removeEventListener('visibilitychange', update); return; }
+    if (checking || document.hidden) return;
+    checking = true;
+    let delay = 15000;
+    try {
+      const info = await json('/v1/info');
+      if (!status.isConnected) return;
+      if (info.scanning) delay = 2500;
+      status.textContent = info.scanning ? 'Scanning subfolders · '+clipCountText(info.assetCount)+' catalogued' : '';
+      const posterRevision = info.posterRevision ?? info.posterCount;
+      const thumbnailsChanged = lastPosterRevision != null && lastPosterRevision !== posterRevision;
+      lastPosterRevision = posterRevision;
+      const removal = info.sourceRemovalRevision || '';
+      const removed = lastRemoval !== undefined && removal !== lastRemoval;
+      if (removed) {
+        const selected = state.selected;
+        if (selected && (await api('/v1/assets/'+encodeURIComponent(selected))).status === 404 && state.selected === selected) {
+          if (playerReturn) returnToBin();
+          clearClip();
+        }
+        await loadBins(); drawBins();
+        if (castBin) await refreshCastBin();
+        if (faceView) await refreshFaces();
+      }
+      lastRemoval = removal;
+      if (!faceView && !castBin && !playerReturn && (removed || (state.page && !state.q && !state.binId && !state.day && !Object.keys(reviewFilters).length && state.page.total !== info.assetCount))) {
+        await loadClips(state.page?.offset || 0);
+      } else if (castBin && thumbnailsChanged && !removed) {
+        await refreshCastBin();
+      } else if (!faceView && !castBin && state.page?.items.length && (thumbnailsChanged || Date.now() - lastAvailabilityCheck >= 12000)) {
+        lastAvailabilityCheck = Date.now();
+        await refreshVisibleClipAvailability();
+      }
+      const selected = state.selected, page = castBin ? castBin.page : state.page;
+      if (thumbnailsChanged && !faceView && selected && state.detail?.asset.id === selected && !page?.items.some(a => a.id === selected)) {
+        const version = detailVersion;
+        const detail = await json('/v1/assets/'+encodeURIComponent(selected));
+        if (version === detailVersion) refreshInspectorPoster(detail.asset, detail);
+      }
+    } catch (error) {
+      if (error instanceof AuthError && status.isConnected) signedOut('Your session ended. Open your invite link again.');
+    } finally {
+      checking = false;
+      if (status.isConnected) timer = setTimeout(update, delay);
+      else document.removeEventListener('visibilitychange', update);
+    }
+  }
+  document.addEventListener('visibilitychange', update);
+  void update();
+}
+
+function clipFilterParams() {
+  const params = new URLSearchParams(reviewFilters);
+  if (state.binId) params.set('bin', state.binId);
+  if (state.day) { params.set('day', state.day); params.set('utcOffset', String(-new Date().getTimezoneOffset())); }
+  return params;
+}
+function clipPageParams(offset) {
+  const params = clipFilterParams();
+  params.set('limit', '500');
+  params.set('offset', String(offset));
+  if (state.me.projectName) params.set('view','catalog');
+  if (state.q) params.set('q', state.q);
+  return params;
+}
+async function refreshVisibleClipAvailability() {
+  const page = state.page, version = searchVersion;
+  const updated = await json('/v1/assets?' + queryString(clipPageParams(page.offset)));
+  if (version === searchVersion && state.page === page && !faceView && !castBin) updateClipAvailability(updated.items,true);
+}
+async function loadClips(offset = 0) {
+  const version = ++searchVersion;
+  const main = document.getElementById('main');
+  const params = clipPageParams(offset);
+  const scope = queryString(clipBatchParams());
+  if(clipBatch.scope!==scope) {
+    clipBatch.scope=null;
+    clearClipBatch();
+  }
+  const similar = document.getElementById('similar-shots');
+  if (similar?.hasAttribute('data-scope') && similar.dataset.scope !== queryString(clipFilterParams())) {
+    similar.hidden = true;
+    similar.removeAttribute('data-scope');
+    similar.replaceChildren();
+  }
+  if (!state.page) main.replaceChildren(h('div',{class:'empty',role:'status'},'Loading clips…'));
+  document.getElementById('visual').replaceChildren();
+  try {
+    const page = await json('/v1/assets?' + queryString(params));
+    if (version !== searchVersion || !main.isConnected) return;
+    if(offset && page.total<=offset) return loadClips(Math.floor(Math.max(0,page.total-1)/500)*500);
+    state.page = page;
+    clipBatch.scope = scope;
+    const selection = page.items.find(a => a.id === state.selected);
+    if (selection) refreshInspectorPoster(selection);
+    if (state.q && !page.castName && !window.samSample) void loadVisual(params, version);
+  }
+  catch (e) { if (version !== searchVersion || !main.isConnected) return; if (e instanceof AuthError) return signedOut('Your session ended. Open your invite link again.'); main.replaceChildren(h('div', { class: 'empty bad' }, e.message)); return; }
+  drawClips();
+}
+
+function drawClips() {
+  const main = document.getElementById('main');
+  const page = state.page;
+  const bin = state.bins.find(b => b.id === state.binId);
+  if (faceView || castBin) return;
+  document.getElementById('title').textContent = page.castName ? 'Cast · '+page.castName : state.q ? 'Search results' : bin ? bin.name : 'All Clips';
+  document.getElementById('subtitle').textContent = state.q && !page.castName ? (bin ? bin.name : 'All clips') : page.total === 1 ? '1 clip' : page.total + ' clips';
+  if (state.q && !page.items.length) {
+    main.replaceChildren(h('p', { class: 'catalog-note' }, page.castName ? 'No appearances match the current filters.' : 'No matching names, dialogue or tags.'));
+    renderClipBatch();
+    return;
+  }
+  if (!page.items.length) {
+    const filtered = state.q || state.day || state.binId || Object.keys(reviewFilters).length;
+    main.replaceChildren(h('div', { class: 'empty' }, icon('film'), h('strong', {}, state.q ? 'No catalog text matches' : filtered ? 'No Results' : 'No Clips Yet'),
+      state.q ? '' : filtered ? 'No clips match the current filters.' : (state.me.projectName ? 'Clips appear here as the project scan catalogues files in the selected folder and its subfolders.' : 'Add media to the studio catalog to see it here.')));
+    renderClipBatch();
+    return;
+  }
+  const hasHits = !!Object.keys(page.matches || {}).length;
+  const showProxySize = page.items.some(a => a.proxy);
+  const head = ['Name', 'Media type', ...(hasHits ? ['Match'] : []), ...(state.me.projectName?['Review']:[]), 'Reel', 'Picture', 'Duration', 'Start', ...(showProxySize ? ['Proxy size'] : [])];
+  const tiles = state.me.projectName && clipLayout==='thumbnails';
+  const rows = tiles ? [] : page.items.map(a => {
+    const hit = page.matches?.[a.id];
+    return h('tr', { class: state.selected === a.id ? 'on' : '', 'data-asset':a.id, tabindex:'0',
+      onclick: event => chooseCatalogClip(event,a,hit),
+      ondblclick: event => { if(!event.metaKey && !event.ctrlKey)expandPlayer(a.id,hit?.timeSeconds); },
+      onkeydown:e=>{ if(e.key==='Enter'){e.preventDefault();expandPlayer(a.id,hit?.timeSeconds);} } },
+    h('td', { class: 'name', title: a.notes ? a.fileName + ' — ' + a.notes : a.fileName },
+      clipThumbnail(a,true),h('span',{class:'clip-name-info'},h('span',{class:'clip-filename'},a.fileName),clipAvailabilityGroup(a))),
+    h('td',{},a.mediaKind),
+    hasHits ? h('td', {}, hit ? searchHitLabel(a,hit) : '—') : null,
+    state.me.projectName ? h('td',{},reviewLabels(a.review).join(' · ') || '—') : null,
+    h('td', {}, a.reelName || '—'),
+    h('td', {}, a.mediaKind==='Audio'?'—':a.mediaKind==='Image'?pictureSize(a):pictureSize(a) + ' · ' + fps(a)), h('td', { class: 'num' }, a.isImage?'—':clock(a.durationSeconds)), h('td', { class: 'num' }, a.mediaKind==='Video'?a.startTimecode:'—'),
+    showProxySize ? h('td', { class: 'num' }, a.proxy ? bytes(a.proxy.bytes) : '—') : null);
+  });
+  main.replaceChildren(...(state.q ? [h('h3', { class: 'catalog-note' }, 'Catalog matches (' + page.total + ')')] : []), tiles ? clipTiles(page) : h('table', {}, h('thead', {}, h('tr', {}, head.map(t => h('th', {}, t)))), h('tbody', {}, rows)),
+    page.total > page.items.length ? h('div', { class: 'more bin-pages' },
+      h('button',{disabled:!page.offset,onclick:()=>changePage(Math.max(0,page.offset-500))},'Previous'),
+      (page.offset+1)+'–'+(page.offset+page.items.length)+' of '+page.total,
+      h('button',{disabled:page.offset+page.items.length>=page.total,onclick:()=>changePage(page.offset+500)},'Next')) : '');
+  renderClipBatch();
+}
+async function changePage(offset) { await loadClips(offset); document.querySelector('.list').scrollTop=0; }
+function posterURL(a) {
+  const params = { revision: a.sourceRevision || a.originalBytes };
+  if (a.posterRevision) params.poster = a.posterRevision;
+  return '/v1/assets/'+encodeURIComponent(a.id)+'/poster?'+queryString(params);
+}
+const fps = a => { const v = a.frameRateNum / a.frameRateDen; return (Math.abs(v - Math.round(v)) < 0.001 ? Math.round(v) : v.toFixed(3)) + 'p'; };
+const pictureSize = a => a.width > 0 && a.height > 0 ? a.width + '×' + a.height : 'Size unknown';
+
+// ---- clip detail and player ----------------------------------------------
+const sourceTC = (a, s) => timecode(a.startTimecodeFrames + Math.round(s * a.frameRateNum / a.frameRateDen), a.frameRateNum, a.frameRateDen, a.dropFrame);
+const unavailableClip = (a, detail) => detail.sourceOnline===false?'Source offline.':a.isImage?'Still image.':'Playback needs a compatible original or a verified proxy.';
+function stillClipPreview(a, detail) {
+  return a.hasPoster ? h('img',{class:'still-preview',src:posterURL(a),alt:'Clip thumbnail'}) : h('div',{class:'unavailable'},unavailableClip(a, detail));
+}
+function updatePosterMetadata(asset, incoming) {
+  const hasPoster = incoming.hasPoster ?? (incoming.posterRevision ? true : undefined);
+  if (hasPoster == null || (asset.hasPoster === hasPoster && asset.posterRevision === incoming.posterRevision)) return false;
+  asset.hasPoster = hasPoster;
+  asset.posterRevision = incoming.posterRevision;
+  return true;
+}
+function refreshInspectorPoster(incoming, latestDetail = null) {
+  const detail = state.detail;
+  const asset = detail?.asset;
+  if (asset?.id !== incoming.id || state.selected !== incoming.id) return;
+  const viewer = document.querySelector('#detail .viewer');
+  if (!viewer) return;
+  const changed = updatePosterMetadata(asset, incoming);
+  if (changed) {
+    const video = viewer.querySelector('video');
+    if (!video) viewer.replaceChildren(stillClipPreview(asset, detail));
+    else if (asset.hasPoster) video.poster = scopedURL(posterURL(asset));
+    else video.removeAttribute('poster');
+  }
+  if (changed || incoming.proxyOnline === true || incoming.proxy) void upgradeIdleInspector?.(latestDetail);
+}
+
+function releasePlayer() {
+  clearTimeout(dialogueRefreshTimer);
+  upgradeIdleInspector = null;
+  const old = keys.video;
+  keys.video = null; keys.toggle = null; keys.step = null;
+  if (old) { old.pause(); old.removeAttribute('src'); old.load(); }
+}
+
+let playerReturn;
+function expandPlayer(id, moment) {
+  const box=document.getElementById('detail');
+  if (!box || playerReturn) return;
+  playerReturn={trigger:document.activeElement, scroll:document.querySelector('.list').scrollTop};
+  history.pushState({...history.state,samPlayer:true},'');
+  box.classList.add('full-player');
+  box.setAttribute('role','dialog'); box.setAttribute('aria-modal','true'); box.tabIndex=-1;
+  for (const el of document.querySelectorAll('.window > .sidebar,.window > .content')) el.inert=true;
+  if (state.selected!==id) void openClip(id,moment);
+  const back=box.querySelector('.player-back');
+  (back || box).focus({preventScroll:true});
+  const video=box.querySelector('video');
+  if (video?.currentSrc && video.readyState>=2) void video.play().catch(()=>{});
+}
+function collapsePlayer() {
+  if (!playerReturn) return;
+  const saved=playerReturn; playerReturn=null;
+  const box=document.getElementById('detail');
+  box?.classList.remove('full-player'); box?.removeAttribute('role'); box?.removeAttribute('aria-modal');
+  box?.querySelector('video')?.pause();
+  for (const el of document.querySelectorAll('.window > .sidebar,.window > .content')) el.inert=false;
+  const list=document.querySelector('.list');
+  if(list) list.scrollTop=saved.scroll;
+  if(saved.trigger?.isConnected) saved.trigger.focus({preventScroll:true});
+}
+function returnToBin() { if(history.state?.samPlayer) history.back(); else collapsePlayer(); }
+window.addEventListener('popstate',e=>{
+  collapsePlayer();
+  if(e.state?.samClip) {
+    if(e.state.samClip!==state.selected)void openClip(e.state.samClip);
+  } else if(document.querySelector('.window.clip-selected')) {
+    const id=state.selected;
+    clearClip();
+    document.querySelector('[data-asset="'+CSS.escape(id)+'"]')?.focus({preventScroll:true});
+  }
+});
+document.addEventListener('keydown',e=>{ if(e.key==='Escape' && playerReturn){e.preventDefault();returnToBin();} });
+
+async function openClip(id, moment = null, rangeEnd = null, options = {}) {
+  const {similarResults, refreshedDetail, fromScrub = false} = options;
+  const version = ++detailVersion;
+  const enteringDetail=compactReview.matches && !playerReturn && !document.querySelector('.window.clip-selected');
+  releasePlayer();
+  state.selected = id;
+  document.querySelectorAll('#main [data-asset]').forEach(row=>row.classList.toggle('on',row.dataset.asset===id));
+  const box = document.getElementById('detail');
+  const compactBack=h('button',{type:'button',class:'compact-back',onclick:()=>{
+    if(history.state?.samClip)history.back();else clearClip();
+  }},'‹ Back to clips');
+  if(compactReview.matches && !playerReturn) {
+    box.closest('.window').classList.add('clip-selected');
+    if(!history.state?.samClip)history.pushState({samClip:id},'');
+    else if(history.state.samClip!==id)history.replaceState({samClip:id},'');
+  }
+  const previousScroll = refreshedDetail ? box.scrollTop : 0;
+  const restoreCompactBack = refreshedDetail && document.activeElement?.classList.contains('compact-back') && box.contains(document.activeElement);
+  if (!refreshedDetail) {
+    box.replaceChildren(compactBack,h('div', { class: 'empty' }, 'Loading…'));
+    box.scrollTop = 0;
+  }
+  let d = refreshedDetail;
+  try { d ??= await json('/v1/assets/' + encodeURIComponent(id)); } catch (e) { if (version === detailVersion) box.replaceChildren(compactBack,h('div', { class: 'empty bad' }, e.message)); return; }
+  if (version !== detailVersion || !box.isConnected) return;
+  state.detail = d;
+  if (d.recoveredClip) {
+    const recovered = d.recoveredClip;
+    const back=h('button',{class:'player-back',onclick:returnToBin},'← Back to clips');
+    box.replaceChildren(compactBack,back,h('div',{class:'empty'},icon('film'),
+      h('strong',{},'Complete clip available'),
+      'S.A.M. verified this incomplete copy against '+recovered.fileName+'.',
+      h('button',{type:'button',onclick:()=>openClip(recovered.id)},'Open complete clip')));
+    if(enteringDetail)compactBack.focus({preventScroll:true});
+    if(playerReturn)back.focus({preventScroll:true});
+    return;
+  }
+  const a = d.asset;
+  if(state.me.projectName)updateClipAvailability([{id:a.id,sourceOnline:d.sourceOnline ?? a.sourceOnline,
+    hasRegisteredProxy:a.hasRegisteredProxy ?? (a.proxy || d.registeredProxyUnavailable ? true : undefined),
+    proxyOnline:a.proxy ? true : d.registeredProxyUnavailable ? false : a.proxyOnline,
+    registeredProxyUnavailable:d.registeredProxyUnavailable ?? a.registeredProxyUnavailable,
+    hasPoster:a.hasPoster,posterRevision:a.posterRevision}]);
+  const frame = a.frameRateDen / a.frameRateNum;
+  const start = Number.isFinite(moment) ? Math.max(0, Math.min(moment, Math.max(0, a.durationSeconds - frame))) : null;
+  const preview = start != null && !fromScrub;
+  const end = preview ? Math.min(a.durationSeconds, start + 2, rangeEnd > start ? rangeEnd : Infinity) : a.durationSeconds;
+  const video = h('video', { controls: !preview, preload: 'metadata', playsinline: '' });
+  if (a.hasPoster) video.poster=scopedURL(posterURL(a));
+  const original=!a.proxy && d.sourceOnline!==false && d.originalPlaybackType;
+  const daily=!a.proxy && d.dailyPreviewName;
+  const reviewOnly=d.canPrepareBrowserPlayback && !a.proxy && !original && !daily && d.sourceOnline!==false;
+  const playable=!!a.proxy || !!original || !!daily || reviewOnly;
+  const input = a.proxy ? 'proxy' : daily ? 'daily' : 'original';
+  const playbackLabel=h('div',{class:'dim'},a.proxy?'Verified proxy':daily?'Daily preview · '+daily:original?'Source · full resolution':'Source · browser preview');
+  const back=h('button',{class:'player-back',onclick:returnToBin},'← Back to '+(castBin?.saved?.name || (castBin?'Cast bin':state.bins.find(b=>b.id===state.binId)?.name) || 'All Clips'));
+  const tc = h('div', { class: 'tc' }, start != null ? sourceTC(a, start) : a.startTimecode);
+  const status = h('div', { class: 'status', role: 'status' });
+  const play = h('button', { class: 'primary', disabled: true, onclick: () => toggle() }, 'Play match');
+  const current = () => version === detailVersion && box.isConnected;
+  const audioMeter = playable && a.audioChannels > 0 && !window.samSample ? makeAudioMeter(a.audioChannels) : null;
+  const meterInput = audioMeter ? videoAudioMeter(video,audioMeter,a,input,current) : null;
+  let usedPlayer = false;
+  if (start == null && !a.proxy && a.mediaKind === 'Video') {
+    let checkingProxy = false;
+    video.addEventListener('play', () => { usedPlayer = true; });
+    video.addEventListener('seeking', () => { if (video.currentTime !== 0) usedPlayer = true; });
+    // WebKit can keep the decoded original frame after the poster changes.
+    const idle = () => {
+      const focus = document.activeElement;
+      return current() && !playerReturn && !usedPlayer && video.paused && !video.seeking &&
+        video.currentTime === 0 && !video.played.length &&
+        (!box.contains(focus) || focus.classList.contains('compact-back')) &&
+        !box.querySelector('.moment-tag input')?.value.trim();
+    };
+    upgradeIdleInspector = async latest => {
+      if (checkingProxy || !idle()) return;
+      checkingProxy = true;
+      try {
+        const detail = latest ?? await json('/v1/assets/' + encodeURIComponent(id));
+        if (detail.asset.id === id && detail.asset.proxy && idle()) void openClip(id, null, null, {refreshedDetail:detail});
+      } catch {
+        // A later availability check can retry a transient lookup failure.
+      } finally { checkingProxy = false; }
+    };
+  }
+  const canFindSimilar = !window.samSample && a.mediaKind === 'Video' && !!a.proxy;
+  const similar = similarResults || (canFindSimilar ? h('section', { id: 'similar-shots', class: 'group', 'aria-label': 'Similar shots', hidden: '' }) : null);
+  const findSimilar = canFindSimilar ? h('button', { type: 'button', 'aria-controls': 'similar-shots',
+    onclick: async e => {
+      const button = e.currentTarget;
+      const at = start ?? (Number.isFinite(video.currentTime) ? Math.max(0, video.currentTime) : 0);
+      const params = clipFilterParams(), scope = queryString(params);
+      params.set('similar', a.id);
+      params.set('at', String(at));
+      const responseIsCurrent = () => current() && similar.dataset.scope === scope && scope === queryString(clipFilterParams());
+      button.disabled = true;
+      similar.dataset.scope = scope;
+      similar.hidden = false;
+      similar.replaceChildren(h('p', { class: 'dim', role: 'status' }, 'Finding similar shots…'));
+      similar.scrollIntoView({ block: 'nearest' });
+      try {
+        if (!state.me.initials) await askInitials();
+        if (!responseIsCurrent()) return;
+        const result = await json('/v1/visual-search?' + queryString(params));
+        if (!responseIsCurrent()) return;
+        const [heading, matches] = visualMatches(result, 'Similar shots', m => openClip(m.assetID, m.seconds, null, {similarResults:similar}));
+        similar.replaceChildren(heading, h('p', { class: 'similar-reference dim' }, a.fileName + ' · ' + sourceTC(a, at)), matches);
+      } catch (error) {
+        if (!responseIsCurrent()) return;
+        if (error instanceof AuthError) return signedOut();
+        similar.replaceChildren(h('p', { class: 'dim', role: 'status' }, 'Similar shots are unavailable. Try again.'));
+      } finally {
+        if (current()) button.disabled = false;
+      }
+    }
+  }, 'Find Similar') : null;
+  let cued = false, finished = false;
+  const stop = () => {
+    if (!current() || !preview || finished) return;
+    finished = true; video.pause();
+    video.currentTime = Math.max(start, end - frame);
+    play.textContent = 'Replay match';
+  };
+  const monitor = () => {
+    if (!current() || video.paused || !preview) return;
+    if (video.currentTime >= end - 0.005) stop();
+    else requestAnimationFrame(monitor);
+  };
+  const tryPlay = () => {
+    if (!current()) return;
+    video.play().catch(() => {
+      if (current() && preview && video.paused) status.textContent = 'Press Play match to preview.';
+    });
+  };
+  const toggle = () => {
+    if (!cued) return;
+    if (!video.paused) { video.pause(); return; }
+    if (preview && (finished || video.currentTime >= end - frame || video.currentTime < start)) {
+      finished = false; video.currentTime = start;
+    }
+    tryPlay();
+  };
+  video.addEventListener('playing', () => {
+    if (!current()) return;
+    if (preview) { status.textContent = ''; play.textContent = 'Pause match'; monitor(); }
+  });
+  video.addEventListener('pause', () => {
+    if (!current() || !preview) return;
+    if (video.currentTime >= end - frame && !finished) stop();
+    play.textContent = finished ? 'Replay match' : 'Play match';
+  });
+  video.addEventListener('ended', stop);
+  const update = () => {
+    if (!current() || !cued) return;
+    tc.textContent = sourceTC(a, video.currentTime);
+    if (preview && !video.paused && video.currentTime >= end) stop();
+  };
+  video.addEventListener('timeupdate', update); video.addEventListener('seeked', update);
+  const query = state.q.toLowerCase();
+
+  const names = new Map((d.cast || []).filter(p=>p.name).map(p=>[p.personID,p.name]));
+  const dialogue = state.me.projectName && !window.samSample
+    ? projectClipDialogue(a,d,video,playable,current,s=>dialogueLine(s,id,query,!!d.canManageCast,names)) : null;
+  const transcript = dialogue ? [] : d.transcript.map(s=>dialogueLine(s,id,query,!!d.canManageCast,names));
+  const markers = d.markers.map(m => h('div', { class: 'seg', onclick: () => openClip(id, m.inFrame * frame) },
+    h('span', { class: 't' }, timecode(a.startTimecodeFrames + m.inFrame, a.frameRateNum, a.frameRateDen, a.dropFrame)), h('span', {}, [m.name, m.note].filter(Boolean).join(' — '))));
+  const rangesByTag = new Map();
+  for (const t of d.tags.filter(t => t.kind !== 'shot').sort((x,y) => x.startSeconds - y.startSeconds)) {
+    const key = JSON.stringify([t.kind, t.label]);
+    if (!rangesByTag.has(key)) rangesByTag.set(key, {label:t.label, ranges:[]});
+    const ranges = rangesByTag.get(key).ranges, last = ranges[ranges.length - 1];
+    if (last && t.startSeconds <= last.end) last.end = Math.max(last.end, t.endSeconds);
+    else ranges.push({start:t.startSeconds, end:t.endSeconds});
+  }
+  const tagRows = Array.from(rangesByTag.values(), ({label, ranges}) => {
+    const buttons = ranges.map(({start, end}) => h('button', {onclick: () => openClip(id, start, end)},
+      sourceTC(a, start) + (end > start ? ' – ' + sourceTC(a, end) : '')));
+    if (ranges.length === 1) return h('div', {class:'tag-entry'}, label, buttons);
+    return h('details', {class:'tag-ranges'}, h('summary', {}, label + ' · ' + ranges.length + ' moments'), h('div', {class:'row'}, buttons));
+  });
+
+  const tagForm=state.me.projectName && (state.me.canManageCurrentProject || state.me.projectRole==='editor') ? reviewTagForm(id,video,a) : null;
+  const dl = h('button', { disabled: !a.proxy, onclick: async () => {
+    status.textContent = 'Preparing your copy…';
+    if (await ready(a.proxy.id, status)) { const link = h('a', { href: '/v1/proxies/' + a.proxy.id, download: a.proxy.fileName }); document.body.append(link); link.click(); link.remove(); status.textContent = 'Downloading ' + a.proxy.fileName; }
+  } }, a.proxy ? 'Download Proxy (' + bytes(a.proxy.bytes) + ')' : (d.registeredProxyUnavailable ? 'Proxy unavailable' : 'No Proxy Yet'));
+
+  const castBox = h('div', { class: 'group' });
+  const group = (title, ...kids) => h('div', { class: 'group' }, title ? h('h3', {}, title) : null, kids);
+  box.replaceChildren(...[
+    compactBack,back,
+    h('div', { class: 'viewer' }, playable ? video : stillClipPreview(a, d), audioMeter?.element),
+    h('div', { class: 'transport' }, tc, h('span', { class: preview ? 'hint' : 'hint keyboard-hint' }, preview ? 'Match preview · ends at ' + sourceTC(a, end) : 'Space plays · J K L · ← → step a frame'),dialogue?.toggle),
+    preview ? group(null, h('div', { class: 'row' }, play, h('button', { onclick: () => openClip(id) }, 'Open full clip'))) : null,
+    h('div', { class: 'head' }, h('h2', {}, a.fileName),
+      h('div', { class: 'dim' }, ['Source', a.formatName, a.mediaKind==='Audio'?null:pictureSize(a), a.mediaKind==='Video'?fps(a):null, a.isImage?null:clock(a.durationSeconds)].filter(Boolean).join(' · ')),
+      d.sourceOnline != null ? h('div',{class:d.sourceOnline?'dim':'bad'}, d.sourceOnline ? 'Source online' : 'Source offline') : null,
+      playable ? playbackLabel : null,
+      h('div',{class:'row'}, h('button',{class:'expand-player',onclick:()=>expandPlayer(id,start)},'Open player'), findSimilar),
+      d.registeredProxyUnavailable ? h('div',{class:'bad'},'Proxy unavailable · check managed storage') : null,
+      !playable && !d.registeredProxyUnavailable && a.formatName.startsWith('Sony X-OCN') ?
+        h('p',{class:'dim'},'This X-OCN clip needs a matched daily or a registered proxy for browser playback.') : null,
+      selectedProject && state.me.canManageProjects && !a.proxy && a.formatName.startsWith('Sony X-OCN') ?
+        h('button',{onclick:async e=>{
+          const button=e.currentTarget; button.disabled=true;
+          try {
+            const r=await json('/v1/projects/'+encodeURIComponent(selectedProject)+'/previews?'+queryString({asset:a.id}),{method:'POST'});
+            status.textContent=r.queued?'Queued in Resolve.':'Checking preview…';
+            while (current()) {
+              await sleep(3000);
+              if (!current()) break;
+              const latest=await json('/v1/assets/'+encodeURIComponent(a.id));
+              if (!current()) break;
+              if (latest.asset.proxy) { await openClip(a.id,moment,rangeEnd); break; }
+              const jobs=(await json('/v1/projects/'+encodeURIComponent(selectedProject))).previews;
+              if (!current()) break;
+              status.textContent=jobs.detail || 'Waiting for Resolve…';
+              if (!jobs.queued && !jobs.running) {button.disabled=false;break;}
+            }
+          } catch(err){status.textContent=err.message;button.disabled=false;}
+        }},daily?'Generate preview for this clip':'Prepare playback with Resolve') : null,
+      status, !window.samSample && state.me.projectRole !== 'viewer' ? h('div', { class: 'row' }, dl) : null),
+    similar,
+    state.me.projectName ? reviewInspector(a) : null,
+    (tagRows.length || tagForm) ? group('Tags',tagForm,...tagRows) : null,
+    group('Information', h('dl', {}, dt('Media type',a.mediaKind), dt('Reel', a.reelName || '—'), dt('Start timecode', a.mediaKind==='Video'?a.startTimecode + (a.dropFrame ? ' DF' : ''):'—'), dt('Audio', a.audioChannels + ' channels'),
+      d.sourceOnline===false && d.lastKnownSourcePath ? dt('Last known source path',d.lastKnownSourcePath) : null,
+      dt('Source size', bytes(a.originalBytes)), a.proxy && a.proxy.megabitsPerSecond ? dt('Proxy', a.proxy.megabitsPerSecond.toFixed(1) + ' Mbps') : '')),
+    a.mediaKind==='Video' && d.canManageCast && d.faceStatus ? group('Face scan',h('p',{class:'dim'},d.faceStatus)) : null,
+    castBox,
+    a.notes ? group('Notes', h('p', {}, a.notes)) : null,
+    markers.length ? group('Markers', markers) : null,
+    dialogue?.section ?? (transcript.length ? group('Dialogue', transcript) : null)].filter(Boolean));
+
+  if(enteringDetail || restoreCompactBack)compactBack.focus({preventScroll:true});
+  if(refreshedDetail)box.scrollTop = previousScroll;
+  const cast = (d.cast || []).filter(p => p.name);
+  castBox.hidden = !cast.length;
+  castBox.replaceChildren(h('h3', {}, 'Cast'), ...cast.map(p => h('div', {class:'cast-entry'}, p.name,
+    h('button', {title:'Play first appearance', onclick: () => openClip(id, p.seconds)}, sourceTC(a,p.seconds)))));
+  if (cast.length && state.me.projectName && state.me.canNameFaces) {
+    castBox.append(h('a',{href:projectLink('faces',selectedProject)+'&review=labels&asset='+encodeURIComponent(id)},'Check cast labels in this clip'));
+  }
+  if (playerReturn) back.focus({preventScroll:true});
+  if (playable) {
+    keys.video = video; keys.asset = a; keys.toggle = toggle;
+    keys.step = delta => {
+      if (!cued) return;
+      usedPlayer = true;
+      video.pause(); finished = false;
+      video.currentTime = Math.max(preview ? start : 0, Math.min(end - frame, video.currentTime + delta * frame));
+    };
+    status.textContent = 'Preparing your copy…';
+    const assetPath = '/v1/assets/'+encodeURIComponent(a.id);
+    const path = assetPath+'/playback?input='+input+'&profile=compact-v1';
+    // A review copy that is already made plays at once, with no editorial copy to wait for.
+    let made = false;
+    if (!reviewOnly && a.mediaKind==='Video' && input==='proxy') {
+      try {
+        const found = (await api(path,{method:'HEAD',cache:'no-store'})).status;
+        if (found===428 && current()) await askInitials();
+        made = found===200;
+      } catch {}
+      if (!current()) return;
+    }
+    if (reviewOnly || made || daily || original || await ready(a.proxy.id, status, current)) {
+      if (!current()) return;
+      let target = start ?? 0, preparing = false, usingReview = false, resumePlay = !!(preview || playerReturn);
+      async function prepareReview() {
+        if (preparing || usingReview || !current()) return;
+        preparing = true;
+        if (cued) { resumePlay = !video.paused; target = video.currentTime; }
+        cued = false; play.disabled = true;
+        video.pause();
+        status.textContent = input==='proxy'?'Preparing compact review copy on SAM HOST…':'Preparing browser playback on the studio host…';
+        try {
+          while (current()) {
+            const res = await api(path,{method:'POST'});
+            if (!current()) return;
+            if (res.status===202) { await sleep(2000); continue; }
+            if (res.status===428) { await askInitials(); continue; }
+            if (!res.ok) throw new Error((await res.json().catch(()=>({}))).error || 'Could not prepare browser playback.');
+            usingReview = true; preparing = false;
+            playbackLabel.textContent = {proxy:'Compact review · 720p',daily:'Daily · browser preview',original:'Source · browser preview'}[input];
+            meterInput?.('review-'+input);
+            const playbackURL=input==='proxy'?await cachedPlayback(path,true):scopedURL(path);
+            if(!current()){if(playbackURL.startsWith('blob:'))URL.revokeObjectURL(playbackURL);return;}
+            if(localMediaURL)URL.revokeObjectURL(localMediaURL);
+            localMediaURL=playbackURL.startsWith('blob:')?playbackURL:null;
+            video.src = playbackURL;
+            return;
+          }
+        } catch(err) {
+          if (current()) {
+            status.textContent = err.message+' ';
+            status.append(h('button',{onclick:()=>openClip(id,moment,rangeEnd,options)},'Retry playback'));
+          }
+        }
+      }
+      function onCue() {
+        if (!current() || preparing || cued || video.seeking || video.readyState < 2) return;
+        if (a.mediaKind==='Video' && !video.videoWidth && !usingReview && d.canPrepareBrowserPlayback) { void prepareReview(); return; }
+        if (Math.abs(video.currentTime - target) > Math.max(frame, 0.04)) return;
+        cued = true; play.disabled = false; status.textContent=''; update();
+        if (resumePlay) tryPlay();
+      }
+      video.addEventListener('loadedmetadata', () => { if (current() && !preparing) video.currentTime = target; });
+      video.addEventListener('loadeddata', onCue);
+      video.addEventListener('seeked', onCue);
+      video.addEventListener('error', () => {
+        if (!current()) return;
+        if (!usingReview && d.canPrepareBrowserPlayback) { void prepareReview(); return; }
+        status.textContent = usingReview ? 'The prepared H.264 preview could not play in this browser.' : 'This media could not play. Check its availability or prepare a compatible proxy.';
+      });
+      // Otherwise the proxy itself streams now and the review copy is made behind it; a proxy
+      // this browser cannot play falls back above.
+      const reviewFirst = reviewOnly || made || (a.mediaKind==='Video' && input!=='proxy');
+      if (reviewFirst) { await prepareReview(); return; }
+      const directPath = input === 'proxy' ? '/v1/proxies/'+a.proxy.id : assetPath+'/'+input;
+      let playbackURL;
+      try{playbackURL=input==='proxy'?await cachedPlayback(directPath):scopedURL(directPath);}
+      catch(error){status.textContent=error.message;return;}
+      if(!current())return;
+      video.src = playbackURL + (preview ? '#t=' + start + ',' + end : '');
+      status.textContent = '';
+      if (a.mediaKind==='Video' && d.canPrepareBrowserPlayback) void makeReviewBehind(path,()=>current() && !preparing && !usingReview);
+    }
+  } else status.textContent = a.hasPoster ? unavailableClip(a, d) : '';
+}
+const dt = (k, v) => [h('dt', {}, k), h('dd', {}, v)];
+function highlight(text, q) {
+  if (!q) return text;
+  const i = text.toLowerCase().indexOf(q); if (i < 0) return text;
+  return [text.slice(0, i), h('mark', {}, text.slice(i, i + q.length)), text.slice(i + q.length)];
+}
+
+"""# + faceDetectionJS + faceReviewJS + playbackSupportJS + castBinJS + projectJS + clipReviewJS + accountJS + localCopiesJS + audioMeterJS + projectDialogueJS + #"""
+
+start();
+})();
+"""#
+}
+#endif

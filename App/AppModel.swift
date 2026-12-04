@@ -1,8 +1,8 @@
 import AppKit
 import Observation
-import StadaMAMAI
-import StadaMAMCore
-import StadaMAMMedia
+import StradaMAMAI
+import StradaMAMCore
+import StradaMAMMedia
 
 enum LibraryFilter: Hashable {
     case all
@@ -157,11 +157,15 @@ final class AppModel {
 
     init() {
         let fm = FileManager.default
-        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("StadaXR MAM")
-        let storage = fm.urls(for: .moviesDirectory, in: .userDomainMask)[0].appendingPathComponent("StadaXR MAM")
+        Self.carryOverSettings()
+        var ingestOptions = IngestClient.Options()
+        if let folder = UserDefaults.standard.string(forKey: "catalogLibraryFolder"), !folder.isEmpty {
+            ingestOptions.libraryFolder = folder
+        }
+        let locations = IngestClient.locations(for: ingestOptions)!
+        let support = URL(fileURLWithPath: (locations.catalogPath as NSString).deletingLastPathComponent)
         try? fm.createDirectory(at: support, withIntermediateDirectories: true)
-        try? fm.createDirectory(at: storage, withIntermediateDirectories: true)
+        try? fm.createDirectory(atPath: locations.storageRoot, withIntermediateDirectories: true)
 
         let naming = UserDefaults.standard.string(forKey: "proxyNaming").flatMap(ProxyNaming.init(rawValue:)) ?? .sameName
         proxyNaming = naming
@@ -182,15 +186,36 @@ final class AppModel {
         proxyFolder = defaults.string(forKey: "proxyFolder") ?? ""
         var startupProblem: String?
         do {
-            catalog = try Catalog(path: support.appendingPathComponent("Catalog.sqlite").path)
+            catalog = try Catalog(path: locations.catalogPath)
         } catch {
             // Keep the app usable; nothing will persist until the catalog can be opened.
             catalog = try! Catalog.inMemory()
             startupProblem = "The catalog could not be opened, so this session will not be saved. \(error.localizedDescription)"
         }
+        let storageReceipt = support.appendingPathComponent("Shared Proxy Storage.json")
+        if startupProblem == nil && fm.fileExists(atPath: storageReceipt.path) {
+            do {
+                let storage = try JSONDecoder().decode(SharedProxyStorage.self, from: Data(contentsOf: storageReceipt))
+                try storage.apply(to: catalog)
+                if defaults.object(forKey: "proxyFolder") == nil || proxyFolder.isEmpty {
+                    proxyFolder = storage.root
+                }
+            } catch {
+                startupProblem = "Shared proxy storage needs attention. Mount the workspace and reopen S.A.M. " + error.localizedDescription
+            }
+        }
+        if startupProblem == nil, fm.fileExists(atPath: support.appendingPathComponent("NEXIS Recovery.json").path),
+           let helper = Bundle.main.url(forResource: "sam-catalog-recovery", withExtension: "py") {
+            let worker = Process()
+            worker.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            worker.arguments = [helper.path, "watch", "--pid", String(ProcessInfo.processInfo.processIdentifier)]
+            worker.qualityOfService = .utility
+            do { try worker.run() }
+            catch { startupProblem = "NEXIS catalogue recovery could not start. " + error.localizedDescription }
+        }
         // Apple's frameworks do the work; FFmpeg is used only if it happens to be installed,
         // and only for formats those frameworks cannot open.
-        library = MediaLibrary(catalog: catalog, tools: FFmpegTools.locate(), storageRoot: storage.path,
+        library = MediaLibrary(catalog: catalog, tools: FFmpegTools.locate(), storageRoot: locations.storageRoot,
                                naming: naming, pipelines: RenderPipeline.appleSilicon)
         library?.proxyFolder = proxyFolder.isEmpty ? nil : proxyFolder
         alert = startupProblem
@@ -215,7 +240,7 @@ final class AppModel {
             Task { @MainActor in self?.volumesChanged() }
         }
         // Demonstration launch: import a folder straight away and open the first clip.
-        if let demoMedia = ProcessInfo.processInfo.environment["STADAMAM_DEMO_MEDIA"] {
+        if let demoMedia = ProcessInfo.processInfo.environment["STRADAMAM_DEMO_MEDIA"] {
             opensFirstClip = true
             importMedia(at: [demoMedia])
             // Fit the window to the screen so the whole interface is visible in a screenshot.
@@ -227,6 +252,19 @@ final class AppModel {
     }
 
     private var opensFirstClip = false
+
+    /// The app's identifier changed with the spelling correction, and macOS keeps settings per
+    /// identifier. On the first launch under the new one, settings saved under the old are copied.
+    private static func carryOverSettings() {
+        let defaults = UserDefaults.standard
+        let marker = "settingsCarriedOverFromLegacyIdentifier"
+        guard !defaults.bool(forKey: marker) else { return }
+        defaults.set(true, forKey: marker)
+        guard let old = defaults.persistentDomain(forName: AppNames.legacyBundleIdentifier) else { return }
+        for (key, value) in old where defaults.object(forKey: key) == nil {
+            defaults.set(value, forKey: key)
+        }
+    }
 
     // MARK: Derived state
 
@@ -515,14 +553,16 @@ final class AppModel {
             let failures = FailureLog()
             let counter = ImportCounter()
             // A few clips at a time: probing and fingerprinting mostly wait on storage.
-            await withTaskGroup(of: Void.self) { group in
+            let ingested = await withTaskGroup(of: Asset?.self) { group in
+                var assets: [Asset] = []
                 var iterator = files.makeIterator()
                 func next() -> String? { iterator.next() }
                 for _ in 0..<4 {
                     guard let first = next() else { break }
                     group.addTask { await self.importOne(first, library: library, failures: failures) }
                 }
-                while await group.next() != nil {
+                while let result = await group.next() {
+                    if let result { assets.append(result) }
                     let done = await counter.increment()
                     await self.setImportProgress((done, files.count))
                     await self.reloadSoon()
@@ -530,7 +570,9 @@ final class AppModel {
                         group.addTask { await self.importOne(file, library: library, failures: failures) }
                     }
                 }
+                return assets
             }
+            for asset in ingested { await self.makeProxyAfterImport(asset) }
             await self.setImportProgress(nil)
             await self.reload()
             let problems = await failures.all
@@ -541,22 +583,24 @@ final class AppModel {
         }
     }
 
-    private func importOne(_ file: String, library: MediaLibrary, failures: FailureLog) async {
+    private func importOne(_ file: String, library: MediaLibrary, failures: FailureLog) async -> Asset? {
         do {
             let asset = try await library.importFile(at: file)
             _ = try? await library.makeThumbnails(for: asset)
-            await makeProxyAfterImport(asset)
+            return asset
         } catch MediaError.isOwnProxy {
-            return
+            return nil
         } catch {
             await failures.add("\((file as NSString).lastPathComponent): \(error.localizedDescription)")
+            return nil
         }
     }
 
     private func setImportProgress(_ value: (done: Int, total: Int)?) { importProgress = value }
 
     private func makeProxyAfterImport(_ asset: Asset) {
-        guard makesProxiesOnImport, asset.decodePath.canRender, !withProxy.contains(asset.id) else { return }
+        guard makesProxiesOnImport, asset.mediaKind == .video, asset.decodePath.canRender, let library,
+              !library.hasVerifiedProxy(for: asset, preset: defaultPreset) else { return }
         makeProxy(for: asset, preset: defaultPreset)
     }
 
@@ -607,11 +651,12 @@ final class AppModel {
             await limiter.acquire()
             await self.setActivity(asset.id, Activity(title: "Rendering proxy", progress: 0))
             do {
-                try await library.makeProxy(for: asset, preset: preset) { fraction in
+                let proxy = try await library.makeProxy(for: asset, preset: preset) { fraction in
                     Task { @MainActor in
                         self.activity[asset.id] = Activity(title: "Rendering proxy", progress: fraction)
                     }
                 }
+                if let mismatch = proxy.mismatch { throw IngestProblem("Proxy verification failed: " + mismatch) }
                 if library.thumbnails(forAssetID: asset.id).isEmpty { _ = try? await library.makeThumbnails(for: asset) }
             } catch {
                 await self.show("\(asset.fileName): \(error.localizedDescription)")
@@ -626,7 +671,7 @@ final class AppModel {
     /// handed out a few at a time, so 100,000 clips do not become 100,000 waiting jobs.
     func makeMissingProxies(preset: ProxyPreset) {
         let missing = (try? catalog.assetIDsWithoutReadyProxy()) ?? []
-        let targets = assets.filter { missing.contains($0.id) && $0.decodePath.canRender }
+        let targets = assets.filter { missing.contains($0.id) && $0.mediaKind == .video && $0.decodePath.canRender }
         guard !targets.isEmpty else { return }
         let limiter = renderLimiter
         Task.detached(priority: .userInitiated) {
@@ -684,13 +729,8 @@ final class AppModel {
     /// Writes the clips currently shown — with their markers and subclips — as a file the
     /// chosen editing app imports, then reveals it in Finder.
     func sendToEditor(_ target: EditorTarget, media: EditorMedia) {
-        let clips = visibleAssets.map { asset in
-            // Only proxies that were verified against their source are handed to an editor.
-            let proxy = ((try? catalog.proxies(forAsset: asset.id)) ?? [])
-                .first { $0.status == .ready && $0.mismatch == nil && FileManager.default.fileExists(atPath: $0.path) }
-            return EditorClip(asset: asset, proxyPath: proxy?.path,
-                              markers: (try? catalog.markers(forAsset: asset.id)) ?? [])
-        }
+        guard let library else { return }
+        let clips = library.editorClips(for: visibleAssets)
         let sendable = media == .proxies ? clips.filter { $0.proxyPath != nil } : clips
         guard !sendable.isEmpty else {
             alert = media == .proxies
@@ -698,16 +738,10 @@ final class AppModel {
                 : "There are no clips to send."
             return
         }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "StradaXR clips for \(target.displayName).\(target.fileExtension)"
-        panel.message = "Import this file into \(target.displayName)."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try EditorExport.document(for: clips, target: target, media: media,
-                                      collectionName: currentBin?.name ?? "StradaXR A.I. MAM",
-                                      pathMappings: editorIsOnAnotherComputer ? pathMappings : [])
-                .write(to: url, atomically: true, encoding: .utf8)
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+            guard try EditorHandoff.save(clips, target: target, media: media,
+                                         collectionName: currentBin?.name ?? "StradaXR A.I. MAM",
+                                         pathMappings: editorIsOnAnotherComputer ? pathMappings : []) else { return }
             let skipped = clips.count - sendable.count
             if skipped > 0 {
                 alert = "\(skipped) clip\(skipped == 1 ? " was" : "s were") left out because \(skipped == 1 ? "it has" : "they have") no verified proxy yet."
@@ -724,7 +758,7 @@ final class AppModel {
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = true
         panel.prompt = "Find Source"
-        panel.message = "Choose proxy files, or a timeline exported from Premiere Pro (XML) or DaVinci Resolve (FCPXML, XML, EDL)."
+        panel.message = "Choose proxy files or a timeline. For proxy edits, also select the Strada proxy manifest from the original export."
         guard panel.runModal() == .OK else { return }
         recallSources(for: panel.urls)
     }
@@ -736,7 +770,14 @@ final class AppModel {
             do {
                 if let timeline = urls.first(where: { timelineExtensions.contains($0.pathExtension.lowercased()) }) {
                     let text = try String(contentsOf: timeline, encoding: .utf8)
-                    guard let relink = try library.relinkTimeline(text: text, pathMappings: pathMappings) else {
+                    let adjacent = EditorProxyManifest.url(beside: timeline)
+                    let manifestURL = urls.first { $0.lastPathComponent.hasSuffix(".strada-proxies.json") }
+                        ?? (FileManager.default.fileExists(atPath: adjacent.path) ? adjacent : nil)
+                    let manifest = try manifestURL.map {
+                        try JSONDecoder().decode(EditorProxyManifest.self, from: Data(contentsOf: $0))
+                    }
+                    guard let relink = try library.relinkTimeline(text: text, pathMappings: pathMappings,
+                                                                  manifest: manifest) else {
                         alert = "\(timeline.lastPathComponent) is not a timeline StradaXR A.I. MAM can read."
                         return
                     }
@@ -772,6 +813,7 @@ final class AppModel {
             let how: String
             switch evidence {
             case .embeddedID: how = "embedded ID"
+            case .exportManifest: how = "Strada proxy manifest"
             case .proxyPath, .proxyFileName: how = "known proxy"
             case .sourcePath: how = "already the source"
             case .fileName: how = "file name"
@@ -820,7 +862,20 @@ final class AppModel {
     func rename(_ person: Person, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
-        perform { try catalog.rename(person: person, to: trimmed) }
+        do {
+            try catalog.rename(person: person, to: trimmed)
+            reload()
+        } catch let conflict as ExistingCastName {
+            let prompt = NSAlert()
+            prompt.messageText = conflict.localizedDescription
+            prompt.addButton(withTitle: "Same person")
+            prompt.addButton(withTitle: "Different person")
+            prompt.addButton(withTitle: "Cancel")
+            let response = prompt.runModal()
+            guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return }
+            let choice: FaceNameChoice = response == .alertFirstButtonReturn ? .samePerson(conflict.personID) : .differentPerson
+            perform { try catalog.rename(person: person, to: trimmed, choice: choice) }
+        } catch { alert = error.localizedDescription }
     }
 
     private func perform(_ work: () throws -> Void) {

@@ -16,10 +16,16 @@ actor ProjectPosterBackfill {
     private var progress = [String: Progress]()
     private var lastCatalog: String?
     private var running = false
-    private let batchSize = 8
+    private let batchSize: Int
 
+    typealias Step = @Sendable (Asset, [String], Catalog, String?) async throws -> Void
+
+    init(batchSize: Int = 8) { self.batchSize = batchSize }
+
+    /// Walks every catalog's videos that have a proxy. With `step`, does that to each clip
+    /// instead of making its thumbnail and scrub strip.
     func run(studio: Catalog, projects: StudioProjects, proxyRoot: String,
-             verify: VisualSearchService.ProxyCheck?) async throws -> Bool {
+             verify: VisualSearchService.ProxyCheck?, step: Step? = nil) async throws -> Bool {
         guard !running else { return false }
         running = true
         defer { running = false }
@@ -50,18 +56,24 @@ actor ProjectPosterBackfill {
                 let library = MediaLibrary(catalog: catalog, tools: FFmpegTools.locate(), storageRoot: proxyRoot, pipelines: [.software])
                 for asset in assets.prefix(batchSize) {
                     try Task.checkCancellation()
-                    do {
-                        if try await Self.capture(for: asset, roots: roots, catalog: catalog, library: library, verify: verify) {
-                            state.changed = true
+                    if let step {
+                        do { try await step(asset, roots, catalog, project?.id) }
+                        catch is CancellationError { throw CancellationError() }
+                        catch { NSLog("S.A.M. background media %@: %@", asset.id, error.localizedDescription) }
+                    } else {
+                        do {
+                            if try await Self.capture(for: asset, roots: roots, catalog: catalog, library: library, verify: verify) {
+                                state.changed = true
+                            }
+                        } catch is CancellationError {
+                            throw CancellationError()
+                        } catch {
+                            NSLog("S.A.M. proxy thumbnail %@: %@", asset.id, error.localizedDescription)
                         }
-                    } catch is CancellationError {
-                        throw CancellationError()
-                    } catch {
-                        NSLog("S.A.M. proxy thumbnail %@: %@", asset.id, error.localizedDescription)
-                    }
-                    if let file = try? catalog.proxies(forAsset: asset.id).sorted(by: RemoteAPI.preferredProxy)
-                        .lazy.compactMap({ RemoteAPI.servable($0, in: catalog, roots: roots) }).first {
-                        await ThumbnailScrub.shared.prewarm(for: asset, path: file.path, revision: file.posterRevision)
+                        if let file = try? catalog.proxies(forAsset: asset.id).sorted(by: RemoteAPI.preferredProxy)
+                            .lazy.compactMap({ RemoteAPI.servable($0, in: catalog, roots: roots) }).first {
+                            await ThumbnailScrub.shared.prewarm(for: asset, path: file.path, revision: file.posterRevision)
+                        }
                     }
                     state.after = asset.id
                     progress[key] = state

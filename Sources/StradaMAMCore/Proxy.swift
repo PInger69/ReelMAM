@@ -5,7 +5,7 @@ public enum ProxyPreset: String, Codable, CaseIterable, Sendable {
     case proResProxy1080
     case h264_1080
     case h264_720
-    /// For editors working over the internet: HEVC at about 10 Mbps, compressed audio.
+    /// For viewing over a network and keeping little on disk: HEVC 720p at about 0.6 Mbps.
     /// Same name, timecode, reel, frame rate and channel count as every other proxy.
     case remoteHEVC
 
@@ -15,7 +15,7 @@ public enum ProxyPreset: String, Codable, CaseIterable, Sendable {
         case .proResProxy1080: return "ProRes Proxy – 1080p"
         case .h264_1080: return "H.264 – 1080p"
         case .h264_720: return "H.264 – 720p"
-        case .remoteHEVC: return "Remote – HEVC 1080p (≈10 Mbps)"
+        case .remoteHEVC: return "Remote – HEVC 720p (≈0.6 Mbps)"
         }
     }
 
@@ -25,22 +25,22 @@ public enum ProxyPreset: String, Codable, CaseIterable, Sendable {
     public var isForRemoteViewing: Bool { self == .remoteHEVC }
 
     /// Average video bitrate in bits per second for an output raster. The remote preset lands
-    /// at 10 Mbps for 1080p and scales down with pixel count for smaller pictures; never below 3 Mbps.
+    /// at 0.5 Mbps of video for 720p and scales down with pixel count for smaller pictures; never below 200 kbps.
     public func videoBitrate(width: Int, height: Int) -> Int {
         switch self {
         case .remoteHEVC:
-            let full = 1920.0 * 1080.0
-            return max(3_000_000, min(Self.remoteMaxBitrate, Int(Double(Self.remoteMaxBitrate) * Double(width * height) / full)))
+            let full = 1280.0 * 720.0
+            return max(200_000, min(Self.remoteMaxBitrate, Int(Double(Self.remoteMaxBitrate) * Double(width * height) / full)))
         default:
             return height > 720 ? 8_000_000 : 4_000_000
         }
     }
 
-    public static let remoteMaxBitrate = 10_000_000
-    /// Hard ceiling for encoders that take one (12 Mbps leaves room for scene changes).
-    public static let remotePeakBitrate = 12_000_000
-    /// Audio bitrate per AAC track: 96 kbps for mono, 160 kbps for stereo.
-    public static func remoteAudioBitrate(channels: Int) -> Int { channels <= 1 ? 96_000 : 160_000 }
+    public static let remoteMaxBitrate = 500_000
+    /// Hard ceiling for encoders that take one (0.8 Mbps leaves room for scene changes).
+    public static let remotePeakBitrate = 800_000
+    /// Audio bitrate per AAC track: 64 kbps for mono, 96 kbps for stereo.
+    public static func remoteAudioBitrate(channels: Int) -> Int { channels <= 1 ? 64_000 : 96_000 }
     /// Tracks of up to two channels are compressed; wider single tracks stay uncompressed.
     public static func remoteCompressesAudio(channelsInTrack: Int) -> Bool { (1...2).contains(channelsInTrack) }
 
@@ -53,7 +53,7 @@ public enum ProxyPreset: String, Codable, CaseIterable, Sendable {
         case .proResProxyHalf: target = source / 2
         case .proResProxy1080, .h264_1080: target = min(source, 1080)
         case .h264_720: target = min(source, 720)
-        case .remoteHEVC: target = min(source, 1080)
+        case .remoteHEVC: target = min(source, 720)
         }
         return max(2, target - target % 2)
     }
@@ -253,7 +253,7 @@ public struct ProxyRenderPlan: Sendable {
             args += ["-tag:v", "hvc1", "-g", gop]
             // Every track keeps its channel count, but compressed: PCM would put 16 channels of
             // location sound at 12 Mbps on its own.
-            args += asset.audioChannels <= 8 ? ["-c:a", "aac", "-b:a", "128k"] : ["-c:a", "pcm_s16le"]
+            args += asset.audioChannels <= 8 ? ["-c:a", "aac", "-b:a", "64k"] : ["-c:a", "pcm_s16le"]
         } else {
             args += hardware
                 ? ["-c:v", "h264_videotoolbox", "-b:v", height > 720 ? "8M" : "4M", "-allow_sw", "1"]

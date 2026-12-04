@@ -61,11 +61,13 @@ extension RemoteAPI {
         return ServablePath(path: resolved, size: size, modified: modified, inode: attributes[.systemFileNumber] as? UInt64 ?? 0)
     }
 
-    func etag(_ proxy: ProxyRecord, _ file: ServablePath) -> String {
+    func etag(_ proxy: ProxyRecord, _ file: ServablePath) -> String { Self.etag(proxy, file) }
+
+    static func etag(_ proxy: ProxyRecord, _ file: ServablePath) -> String {
         "\"\(proxy.id)-\(file.size)-\(file.modified)-\(file.inode)\""
     }
 
-    func serveProxy(id: String, request: HTTPRequest, grant: EditorGrant) throws -> HTTPResponse {
+    func serveProxy(id: String, request: HTTPRequest, grant: EditorGrant, forReview: Bool = false) throws -> HTTPResponse {
         let pair = try catalog.db.read { db -> (ProxyRecord, Asset)? in
             guard let record = try ProxyRecord.fetchOne(db, key: id),
                   let asset = try Asset.fetchOne(db, key: record.assetID) else { return nil }
@@ -82,7 +84,7 @@ extension RemoteAPI {
             guard grant.initials != nil else {
                 return .error(428, "choose your initials first (POST /v1/me/initials)")
             }
-            switch provider.state(for: record, asset: asset) {
+            switch forReview ? provider.reviewSource(for: record, asset: asset) : provider.state(for: record, asset: asset) {
             case .preparing:
                 return HTTPResponse(status: 202, headers: [("Content-Type", "application/json"), ("Retry-After", "1")],
                                     body: .data(Data(#"{"status":"preparing"}"#.utf8)))
@@ -170,7 +172,8 @@ extension RemoteAPI {
         switch request.query["input"] {
         case "proxy":
             guard let proxy = try summaries(for: [asset]).first?.proxy else { return .error(404, "Proxy unavailable") }
-            source = try serveProxy(id: proxy.id, request: read, grant: grant)
+            source = try serveProxy(id: proxy.id, request: read, grant: grant,
+                                    forReview: request.query["profile"] == "compact-v1")
         case "original", "daily":
             guard canPreviewOriginal else { return .error(404, "Playback unavailable") }
             if projectOwner == nil && grant.initials == nil { return .error(428, "Choose your initials first") }
@@ -192,7 +195,7 @@ extension RemoteAPI {
             guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size == size else { return .error(409, "Proxy changed") }
         default: return .error(404, "Media unavailable")
         }
-        let key = [activeProject?.id ?? "studio", id, asset.editorSourceRevision ?? "", validator].joined(separator: "|")
+        let key = Self.reviewKey(project: activeProject?.id, asset: asset, validator: validator)
         let compact = request.query["profile"] == "compact-v1"
         guard request.query["profile"] == nil || (compact && ["proxy","original","daily"].contains(request.query["input"] ?? "")) else { return .error(400,"Unknown review profile") }
         let prepare = request.method == "POST"
@@ -207,6 +210,39 @@ extension RemoteAPI {
             return mediaResponse(file: file, handle: handle, tag: "\"review-\(st.st_ino)-\(size)\"", mime: "video/mp4",
                                  name: compact ? "Compact review.mp4" : "Browser preview.mp4", asset: asset, request: request)
         }
+    }
+
+    static func reviewKey(project: String?, asset: Asset, validator: String) -> String {
+        [project ?? "studio", asset.id, asset.editorSourceRevision ?? "", validator].joined(separator: "|")
+    }
+
+    /// Makes a clip's compact review before anyone asks for it, and returns when it is made.
+    /// The key is the one the player's request produces, so the player finds the copy ready.
+    static func prepareReviewAhead(for asset: Asset, project: String?, catalog: Catalog, roots: [String],
+                                   delivery: ProxyDeliveryProvider, cache: BrowserPlayback,
+                                   freeSpaceFloor: Int64? = nil) async throws -> Bool {
+        // One at a time, and not while someone is waiting to watch.
+        while !cache.isIdle { try await Task.sleep(for: .seconds(1)) }
+        guard let (record, file) = try catalog.proxies(forAsset: asset.id).sorted(by: preferredProxy)
+            .lazy.compactMap({ proxy in servable(proxy, in: catalog, roots: roots).map { (proxy, $0) } }).first
+        else { return false }
+        let key = reviewKey(project: project, asset: asset, validator: etag(record, file))
+        guard cache.wantsAhead(key: key, floor: freeSpaceFloor) else { return false }
+        // The proxy is verified exactly as it is before it is streamed.
+        var state = delivery.reviewSource(for: record, asset: asset)
+        while case .preparing = state {
+            try await Task.sleep(for: .seconds(1))
+            state = delivery.reviewSource(for: record, asset: asset)
+        }
+        guard case .ready(let path) = state, URL(fileURLWithPath: path).resolvingSymlinksInPath().path == file.path else { return false }
+        let physical = file.path.hasPrefix("/var/") || file.path.hasPrefix("/tmp/") ? "/private" + file.path : file.path
+        let fd = open(physical, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
+        guard fd >= 0 else { return false }
+        let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        guard case .preparing = try cache.file(key: key, input: input, prepare: true, profile: .compactV1, ahead: true)
+        else { return false }
+        while cache.isPending(key: key) { try await Task.sleep(for: .seconds(1)) }
+        return cache.finishedAhead(key: key)
     }
 
     private func mediaResponse(file: ServablePath, handle: FileHandle?, tag: String, mime: String,

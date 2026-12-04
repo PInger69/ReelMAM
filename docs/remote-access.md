@@ -333,7 +333,9 @@ timecodes out, no paths) is a possible later addition if editors need to check t
 
 1. **Server slice (done).** Token auth, catalogue read routes, proxy range serving, loopback and TLS
    modes, pinning helper, 20 tests.
-2. **Remote proxy preset (done).** `ProxyPreset.remoteHEVC` ("Remote – HEVC 1080p (≈10 Mbps)"):
+2. **Remote proxy preset (done; rate since lowered to 720p at about 0.6 Mbps with 0.8 Mbps video peak and AAC
+   at 64 / 96 kbps, so the sizes below and in the bandwidth table describe the earlier setting).**
+   As first built, `ProxyPreset.remoteHEVC`:
    height capped at 1080, 10 Mbps average (scaled down for smaller pictures, never below 3 Mbps), 12 Mbps
    peak on the FFmpeg paths, short GOP without B-frames, `hvc1` tag. Audio keeps every track's channel
    count but mono and stereo tracks are AAC (96 / 160 kbps); a single track wider than 2 channels

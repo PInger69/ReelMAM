@@ -20,8 +20,10 @@ and administrator approval remain mandatory. Disabling an account ends its acces
 
 Keep the underlying per-project membership mode available for other deployments and existing isolation tests.
 The host explicitly enables studio-wide access. Project ownership still controls source folders and project
-settings; studio-wide review access does not grant host administration. New clients default to
-https://sam.stradaxr.com, with an explicit host override for LAN commissioning at https://10.1.0.113:8443.
+settings; studio-wide review access does not grant host administration. The LAN
+client app always opens SAM HOST Prime at https://10.1.0.113:8443, with no host to choose, and accepts
+only Prime's pinned certificate there (PinnedHost in AppShared/StudioWebView.swift), so a Mac needs no
+trust setup. A new certificate on Prime needs a new client build. Browsers still need normal trust.
 
 ## Source of truth and playback order (4 December 2026)
 
@@ -40,7 +42,11 @@ Playback from the workstation's own mounts is a requirement that is not yet impl
 
 Clients maintain account-specific, bounded local
 metadata and compact review caches; they never copy the live host SQLite database. Video starts at once: an already
-prepared compact-v1 review, otherwise the verified proxy while the review is prepared behind it. Editorial proxy downloads preserve their identity and quality.
+prepared compact-v1 review, otherwise the verified proxy while the review is prepared behind it. Editorial proxy downloads preserve their identity and quality; where the host has to convert a proxy that
+is not already HEVC for delivery, the converted copy uses the low-rate remote preset.
+S.A.M. is a media asset manager, not an editor: proxies the host generates for viewing are 720p at about
+0.6 Mb/s (compact reviews in H.264, managed remote proxies in HEVC) to save streaming and disk space.
+SAM HOST Prime makes compact reviews for the whole library in the background.
 Manual registration requires administrator approval and no email code. Email-based recovery requires a tested
 sender; administrator-assisted owner recovery uses a five-minute, single-use reset code, followed by the
 user entering their new password locally. Never introduce a shared default login or reusable bypass code.

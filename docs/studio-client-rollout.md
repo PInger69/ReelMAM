@@ -5,7 +5,7 @@ per-project invitation workflow described in `host-accounts.md` for this studio 
 
 ## User flow
 
-1. Install S.A.M. Client. Fresh installs default to `https://sam.stradaxr.com`.
+1. Install S.A.M. Client. It opens SAM HOST Prime directly; there is no host to enter.
 2. Choose Create an account; enter name, email and a password of at least 8 characters.
 3. Submit registration. This LAN pilot does not send an email code; the claimed address is marked unverified.
 4. The host administrator checks the person’s identity and approves the account in Manage Users.
@@ -32,18 +32,19 @@ remove inherited access. Accounts cannot disable their own host administrator id
 
 Both LAN and remote video review request `profile=compact-v1`. SAM HOST renders a replaceable H.264 MP4
 from an authorized registered proxy, or from an explicitly authorized original/daily fallback. The profile
-limits picture to 1280 x 720, preserves frame cadence, uses constrained CRF 26 with a 1.5 Mb/s maximum
-video rate and 96 kb/s stereo AAC. At the maximum average rate, allow approximately 0.72 GB per hour
-plus small container overhead. Actual size depends on content and must be measured on real footage.
+limits picture to 1280 x 720, preserves frame cadence, uses constrained CRF 30 with a 0.6 Mb/s maximum
+video rate, a key frame every two seconds and 64 kb/s stereo AAC: allow about 0.3 GB per hour. Four
+existing review copies re-encoded at these settings averaged 0.62 Mb/s (0.28 GB per hour). The host also
+makes these copies for the whole library in the background, keeping up to 200 GB of them and stopping
+while its disk has less than 50 GB free.
 This is a review derivative, not the editorial/finishing proxy. The Download Proxy action and Resolve
 interchange retain the registered editorial proxy and source revision.
 
 The host prepares compact copies once and reuses them for subsequent clients. Keys include project,
 asset, source revision, proxy validator and profile version. Before serving cached bytes, routes recheck
-account and project access and source identity. Byte ranges remain supported. The host's replaceable
-browser-review cache currently uses its existing 8 GiB retention policy, so evicted reviews may need
-regeneration. Long first views wait for the complete compact encode; background pre-generation is
-future work. FFmpeg is required on SAM HOST for this profile.
+account and project access and source identity. Byte ranges remain supported. Compact reviews have their own
+200 GB allowance; other browser previews keep the 8 GiB policy. Until a clip's compact review exists, the
+verified proxy streams while it is made. FFmpeg is required on SAM HOST for this profile.
 
 The browser and embedded desktop WebKit use the same Cache Storage implementation, with separate
 origin and account namespaces. Metadata that users read is snapshotted locally; no host database is
@@ -60,11 +61,15 @@ not implemented. Already delivered media cannot be recalled from a user's indepe
 
 ## LAN-first deployment
 
-Use `https://10.1.0.149:8443` during commissioning. The host responds with a self-signed certificate
-covering IP 10.1.0.149 and DNS localhost. Its public certificate was verified over authenticated SSH; the Air now has a user-level SSL trust
-restricted to 10.1.0.149. For additional clients, verify the public certificate over authenticated SSH before
-establishing the same narrowly scoped trust. Do not disable TLS validation or accept arbitrary
-certificates in the app. Verify account sign-in, studio project listing, compact encoding, local playback,
+SAM HOST Prime at `https://10.1.0.113:8443` is the studio host. The LAN client opens it directly: there is
+no host to enter. Prime uses a self-signed certificate covering IP 10.1.0.113 and DNS localhost, and the
+client pins that one certificate for that address (PinnedHost in AppShared/StudioWebView.swift), so a Mac
+needs no trust setup. Every other address and certificate gets normal TLS checks; never accept arbitrary
+certificates. The certificate expires on 4 December 2027: replacing it needs a client build carrying the new
+fingerprint. In self-signed mode the host also makes a new certificate if its public host is set to a name the
+current one does not cover, or on a restart after expiry, so leave that setting alone until the client is
+ready. Browsers do not use the pin and need their own narrowly scoped trust, after verifying the
+fingerprint on Prime. Verify account sign-in, studio project listing, compact encoding, local playback,
 account disable and source identity on a test project before broader use.
 
 Builds are 0.3.0: Client build 3, Studio Host build 39. They are local development candidates and need
@@ -72,19 +77,31 @@ Developer ID signing and notarization before general distribution. Keep existing
 locations. Stage and back up the installed host application; check scans, proxy jobs, ingest and mirror
 activity before replacing/restarting it. Never copy a live catalog or interrupt an active transfer.
 
-## DNS and remote access (next phase; no VPN requirement)
+## Browser access by name (planned)
 
-Confirmed target: `sam.stradaxr.com`. Authoritative DNS currently uses ns8.wixdns.net and ns9.wixdns.net.
-Wix can keep hosting DNS. DNS records map names to addresses, not HTTP paths or port numbers.
-For a public deployment, the `sam` record must point to a confirmed public entry point, not the LAN-only
-10.1.0.149 address. A trusted certificate for sam.stradaxr.com and a router/reverse-proxy route to SAM HOST
-are required. LAN split DNS or router hairpin routing can keep the same name working inside the studio.
-Leave the root website and existing mail records intact. Do not publish a guessed WAN IP.
+Browsers cannot use the client's certificate pin, so they need a name that resolves to SAM HOST Prime and a
+certificate they already trust. Target: `sam.stradaxr.com`, which does not currently resolve. Authoritative
+DNS is at Wix (ns8.wixdns.net and ns9.wixdns.net) and can stay there.
+
+1. Studio DNS: the LAN resolver answers `sam.stradaxr.com` with 10.1.0.113. Give Prime a fixed address.
+2. Public DNS: add a `sam` A record for the confirmed studio public address. Do not publish a guessed one.
+3. Certificate: the host already requests and renews Let's Encrypt certificates (PublicCertificate). The
+   check is HTTP on port 80, so the router must forward public port 80 to Prime for issue and renewal. That
+   port serves only the challenge and a redirect. A DNS-based check would avoid it but is not implemented.
+4. Client first: the host serves one certificate. Switching Prime to the public certificate breaks LAN
+   clients that pin the self-signed one at 10.1.0.113. Before the switch, either ship a client that opens
+   `https://sam.stradaxr.com:8443`, or make the host answer the IP address with the old certificate and the
+   name with the public one.
+5. Verify in a LAN browser: certificate, sign-in, playback, downloads.
+6. Access from outside the studio is a separate decision: it means exposing sign-in and registration to the
+   internet through port 8443 or a reverse proxy.
+
+Leave the root website and existing mail records intact.
 
 Cloudflare DNS is an independent choice from CDN/content caching. DNS migration alone will not accelerate
 media transfers. Evaluate remote proxy delivery against actual studio upload bandwidth and media-specific
 service terms before selecting a CDN or tunnel. Keep authenticated APIs and private media out of a public
-shared cache. No Wix DNS records, public routes or VPN configuration have been changed by this build.
+shared cache. No Wix DNS records, public routes or VPN configuration have been changed.
 
 References:
 - https://support.wix.com/en/article/connecting-a-subdomain-to-an-external-resource
@@ -92,15 +109,15 @@ References:
 - https://www.cloudflare.com/service-specific-terms-application-services/
 - https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
 
-## Current LAN installation
+## Earlier SAM HOST M1 installation (history; M1 is being retired)
 
-SAM HOST M1 runs Studio Host 0.3.0 build 39. The missing-cache-entry fix is deployed and the
+This section records what was verified on M1 before Prime replaced it. SAM HOST M1 ran Studio Host 0.3.0 build 39. The missing-cache-entry fix is deployed and the
 Local copies screen is verified on the Air. Previous applications and account settings remain under
 `~/Library/Application Support/StradaXR MAM/Deployment/`; the latest rollback copy is
 `20261130-build39/Previous-SAM-build38.app`. The host's user approved certificate access in macOS
-Keychain. The HTTPS listener is healthy at 10.1.0.149:8443.
-The MacBook Air has S.A.M. Client 0.3.0 build 3 installed in /Applications and its saved host override is
-`https://10.1.0.149:8443`. Fresh installs retain the eventual sam.stradaxr.com default.
+Keychain. The HTTPS listener was healthy at 10.1.0.149:8443.
+The MacBook Air had S.A.M. Client 0.3.0 build 3 installed in /Applications, pointed at
+`https://10.1.0.149:8443`.
 The owner account was created by the user and approved as the configured host owner.
 Its password was entered locally by the user and was not supplied to the agent.
 

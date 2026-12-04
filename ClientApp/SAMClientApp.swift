@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 @main struct SAMClientApp: App {
-    @State private var hostURL = Self.localOwnerSession() ?? Self.savedHostURL()
+    /// The studio app always opens SAM HOST Prime; only the host's own local workspace differs.
+    private let hostURL = Self.localOwnerSession() ?? PinnedHost.samPrime.workspace
     @AppStorage("samClientAppearance") private var appearance: ClientAppearance = .system
 
     private enum ClientAppearance: String, CaseIterable {
@@ -17,16 +18,6 @@ import SwiftUI
             case .dark: .dark
             }
         }
-    }
-
-    private static func savedHostURL() -> URL? {
-        let address = UserDefaults.standard.string(forKey: "samHostAddress") ?? "https://sam.stradaxr.com"
-        guard var parts = URLComponents(string: address), let host = parts.host,
-              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
-              parts.path.isEmpty || parts.path == "/",
-              parts.scheme == "https" || (parts.scheme == "http" && host == "localhost") else { return nil }
-        parts.path = "/"; parts.queryItems = [URLQueryItem(name: "view", value: "projects")]
-        return parts.url
     }
 
     private static func localOwnerSession() -> URL? {
@@ -45,7 +36,7 @@ import SwiftUI
     }
     var body: some Scene {
         WindowGroup("S.A.M.") {
-            SAMConnectionView(hostURL: $hostURL)
+            SAMWorkspaceView(hostURL: hostURL)
                 .preferredColorScheme(appearance.colorScheme)
                 .frame(minWidth: 1000,minHeight: 640)
         }
@@ -53,7 +44,7 @@ import SwiftUI
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") {
-                    guard hostURL?.scheme == "https" else {
+                    guard hostURL.scheme == "https" else {
                         AppUpdates.show("Host update unavailable", detail: "Connect to your S.A.M. workspace over HTTPS and sign in with your verified account to get its installer.")
                         return
                     }
@@ -71,7 +62,6 @@ import SwiftUI
                 }
             }
             CommandGroup(replacing: .newItem) {
-                Button("Connect to Host…") { hostURL = nil }
                 Button("Reload Workspace") { NotificationCenter.default.post(name: .samReloadWorkspace, object: nil) }
                     .keyboardShortcut("r",modifiers:.command)
             }
@@ -79,40 +69,19 @@ import SwiftUI
     }
 }
 
-struct SAMConnectionView: View {
-    @Binding var hostURL: URL?
-    @AppStorage("samHostAddress") private var address = "https://sam.stradaxr.com"
+struct SAMWorkspaceView: View {
+    let hostURL: URL
     @State private var problem: String?
     var body: some View {
-        if let hostURL {
-            StudioWebView(url:hostURL,problem:$problem,offersHostUpdate:true)
-                .overlay(alignment:.bottom) {
-                    if let problem {
-                        HStack { Text(problem); Button("Change Host") { self.hostURL=nil } }
-                            .padding().background(.regularMaterial)
+        StudioWebView(url:hostURL,problem:$problem,offersHostUpdate:true)
+            .overlay(alignment:.bottom) {
+                if let problem {
+                    HStack {
+                        Text(problem).textSelection(.enabled)
+                        Button("Retry") { NotificationCenter.default.post(name:.samReloadWorkspace,object:nil) }
                     }
+                    .padding().background(.regularMaterial)
                 }
-        } else {
-            VStack(alignment:.leading,spacing:18) {
-                Text("S.A.M.").font(.largeTitle.bold())
-                Text("Connect to your host").font(.title2)
-                Text("Sign in to your studio account to access projects. Your Mac keeps its own local metadata and proxy cache; SAM HOST remains the authoritative server.")
-                    .foregroundStyle(.secondary)
-                TextField("https://your-sam-host",text:$address).textFieldStyle(.roundedBorder).onSubmit(connect)
-                Button("Connect",action:connect).buttonStyle(.borderedProminent)
-                if let problem {Text(problem).foregroundStyle(.red)}
-            }.padding(36).frame(maxWidth:520)
-        }
-    }
-    private func connect() {
-        let text=address.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard var parts=URLComponents(string:text), let host=parts.host,
-              parts.user==nil,parts.password==nil,parts.query==nil,parts.fragment==nil,
-              (parts.path.isEmpty || parts.path=="/"),
-              parts.scheme=="https" || (parts.scheme=="http" && host=="localhost") else {
-            problem="Enter the host's HTTPS address, without a path, password or invite token.";return
-        }
-        parts.path="/";parts.queryItems=[URLQueryItem(name:"view",value:"projects")]
-        problem=nil;hostURL=parts.url
+            }
     }
 }

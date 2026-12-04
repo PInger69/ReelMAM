@@ -75,6 +75,7 @@ final class RemoteSharingModel {
     private(set) var visualStatus = "Checking the visual index…"
     private var visualTask: Task<Void, Never>?
     private var posterTask: Task<Void, Never>?
+    private var reviewTask: Task<Void, Never>?
     private var faceTask: Task<Void, Never>?
 
     private weak var appModel: AppModel?
@@ -171,6 +172,14 @@ final class RemoteSharingModel {
                     while !Task.isCancelled, let root = self?.proxyFolder {
                         let advanced = (try? await hub.indexPendingPosters(proxyRoot: root)) ?? false
                         try? await Task.sleep(for: advanced ? .seconds(1) : .seconds(30))
+                    }
+                }
+            }
+            if let hub {
+                reviewTask = Task(priority: .utility) { [weak self] in
+                    while !Task.isCancelled, let root = self?.proxyFolder {
+                        let advanced = (try? await hub.prepareNextReview(proxyRoot: root)) ?? false
+                        try? await Task.sleep(for: advanced ? .milliseconds(200) : .seconds(30))
                     }
                 }
             }

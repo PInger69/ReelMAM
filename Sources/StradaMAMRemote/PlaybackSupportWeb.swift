@@ -107,7 +107,7 @@ async function localCopiesPage() {
   let controller=null;
   const cancel=h('button',{hidden:true,onclick:()=>controller?.abort()},'Stop download');
   const clear=h('button',{onclick:async()=>{controller?.abort();backgroundCopy?.abort();await cache.clear();feedback.textContent='Local copies cleared.';}},'Clear local copies');
-  projectFrame('Local copies',h('p',{},'Metadata you browse is saved on this Mac. Video playback saves compact 720p review copies (H.264, up to 1.5 Mb/s, 96 kb/s stereo) once SAM HOST has made them. Download a project below to prepare its review copies in advance. Host access is checked before playback; this version still requires a connection. Edits are saved to SAM HOST.'),
+  projectFrame('Local copies',h('p',{},'Metadata you browse is saved on this Mac. Video playback saves compact 720p review copies (H.264, up to 0.6 Mb/s, 64 kb/s stereo) once SAM HOST has made them. Download a project below to prepare its review copies in advance. Host access is checked before playback; this version still requires a connection. Edits are saved to SAM HOST.'),
     h('label',{},'Cache limit (GB)',limit),save,clear,cancel,feedback,list);
   try {
     feedback.textContent=bytes(await cache.usage())+' stored on this device.';

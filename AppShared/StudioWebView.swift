@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Darwin
 import SwiftUI
 import WebKit
@@ -6,6 +7,29 @@ import WebKit
 extension Notification.Name {
     static let samReloadWorkspace = Notification.Name("com.stradaxr.sam.reloadWorkspace")
     static let samDownloadHostUpdate = Notification.Name("com.stradaxr.sam.downloadHostUpdate")
+}
+
+/// SAM HOST Prime, the studio's source of truth, and the one certificate the apps accept for it
+/// without each Mac having to trust it. Any other address or certificate gets normal TLS checks.
+/// A new certificate on Prime needs a new fingerprint here.
+struct PinnedHost: Sendable {
+    let host: String
+    let port: Int
+    let certificateSHA256: String
+
+    static let samPrime = PinnedHost(host: "10.1.0.113", port: 8443,
+        certificateSHA256: "bc62de91de9d138da83b9ca06391e6376e7d0f1c564980716821148b22363866")
+
+    var workspace: URL { URL(string: "https://\(host):\(port)/?view=projects")! }
+
+    func credential(for challenge: URLAuthenticationChallenge) -> URLCredential? {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              space.host == host, space.port == port, let trust = space.serverTrust,
+              let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else { return nil }
+        let found = SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map { String(format: "%02x", $0) }.joined()
+        return found == certificateSHA256 ? URLCredential(trust: trust) : nil
+    }
 }
 
 /// Only the macOS account that owns a local request file can receive its sign-in link.
@@ -47,9 +71,12 @@ struct StudioWebView: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     private let openAppSettings: (() -> Void)?
     private let offersHostUpdate: Bool
+    private let pinnedHost: PinnedHost
 
-    init(url: URL, problem: Binding<String?>, offersHostUpdate: Bool = false, openAppSettings: (() -> Void)? = nil) {
+    init(url: URL, problem: Binding<String?>, offersHostUpdate: Bool = false, pinnedHost: PinnedHost = .samPrime,
+         openAppSettings: (() -> Void)? = nil) {
         self.url = url
+        self.pinnedHost = pinnedHost
         self._problem = problem
         self.offersHostUpdate = offersHostUpdate
         self.openAppSettings = openAppSettings
@@ -111,7 +138,12 @@ struct StudioWebView: NSViewRepresentable {
             self.parent = parent
             super.init()
             reloadObserver = NotificationCenter.default.addObserver(forName: .samReloadWorkspace, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { _ = self?.webView?.reload() }
+                MainActor.assumeIsolated {
+                    guard let self, let view = self.webView else { return }
+                    // After a failed first load there is no page to reload.
+                    if view.url != nil { view.reload() }
+                    else if let url = self.requestedURL { view.load(URLRequest(url: url)) }
+                }
             }
             if parent.offersHostUpdate {
                 updateObserver = NotificationCenter.default.addObserver(forName: .samDownloadHostUpdate, object: nil, queue: .main) { [weak self] _ in
@@ -163,6 +195,17 @@ struct StudioWebView: NSViewRepresentable {
             } catch {
                 AppUpdates.show("Host update unavailable", detail: "The S.A.M. workspace could not provide its installer. Try again when you are connected.")
             }
+        }
+
+        func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                     completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            let pinned = parent.pinnedHost.credential(for: challenge)
+            completionHandler(pinned == nil ? .performDefaultHandling : .useCredential, pinned)
+        }
+        func download(_ download: WKDownload, didReceive challenge: URLAuthenticationChallenge,
+                      completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            let pinned = parent.pinnedHost.credential(for: challenge)
+            completionHandler(pinned == nil ? .performDefaultHandling : .useCredential, pinned)
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {

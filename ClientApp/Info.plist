@@ -32,6 +32,6 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connect to the S.A.M. host you choose.</string>
+	<string>Connect to SAM HOST Prime on the studio network.</string>
 </dict>
 </plist>

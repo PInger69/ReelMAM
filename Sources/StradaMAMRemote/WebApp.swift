@@ -781,11 +781,21 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
       video.currentTime = Math.max(preview ? start : 0, Math.min(end - frame, video.currentTime + delta * frame));
     };
     status.textContent = 'Preparing your copy…';
-    if (reviewOnly || daily || original || await ready(a.proxy.id, status, current)) {
+    const assetPath = '/v1/assets/'+encodeURIComponent(a.id);
+    const path = assetPath+'/playback?input='+input+'&profile=compact-v1';
+    // A review copy that is already made plays at once, with no editorial copy to wait for.
+    let made = false;
+    if (!reviewOnly && a.mediaKind==='Video' && input==='proxy') {
+      try {
+        const found = (await api(path,{method:'HEAD',cache:'no-store'})).status;
+        if (found===428 && current()) await askInitials();
+        made = found===200;
+      } catch {}
+      if (!current()) return;
+    }
+    if (reviewOnly || made || daily || original || await ready(a.proxy.id, status, current)) {
       if (!current()) return;
       let target = start ?? 0, preparing = false, usingReview = false, resumePlay = !!(preview || playerReturn);
-      const assetPath = '/v1/assets/'+encodeURIComponent(a.id);
-      const path = assetPath+'/playback?input='+input+'&profile=compact-v1';
       async function prepareReview() {
         if (preparing || usingReview || !current()) return;
         preparing = true;
@@ -832,17 +842,9 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
         if (!usingReview && d.canPrepareBrowserPlayback) { void prepareReview(); return; }
         status.textContent = usingReview ? 'The prepared H.264 preview could not play in this browser.' : 'This media could not play. Check its availability or prepare a compatible proxy.';
       });
-      // A review copy that is already made plays at once. Otherwise the proxy itself streams now
-      // and the review copy is made behind it; a proxy this browser cannot play falls back above.
-      let reviewFirst = reviewOnly || (a.mediaKind==='Video' && input!=='proxy');
-      if (!reviewFirst && a.mediaKind==='Video') {
-        try {
-          const made = (await api(path,{method:'HEAD',cache:'no-store'})).status;
-          if (made===428 && current()) await askInitials();
-          reviewFirst = made===200;
-        } catch {}
-        if (!current()) return;
-      }
+      // Otherwise the proxy itself streams now and the review copy is made behind it; a proxy
+      // this browser cannot play falls back above.
+      const reviewFirst = reviewOnly || made || (a.mediaKind==='Video' && input!=='proxy');
       if (reviewFirst) { await prepareReview(); return; }
       const directPath = input === 'proxy' ? '/v1/proxies/'+a.proxy.id : assetPath+'/'+input;
       let playbackURL;

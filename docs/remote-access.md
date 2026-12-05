@@ -1,22 +1,71 @@
-# Remote access to proxies
+# S.A.M. projects, storage and remote access
 
-Status: design agreed in outline; **step 1 (the server) is built and tested**, everything else is
-planned. Build order is at the end.
+## Studio storage and compute plan
 
-## Goal
+Use storage that can sustain concurrent review and proxy generation. Keep the live catalog on the active host’s local SSD and verify its backups before moving a host. Avid NEXIS and other mounted volumes can hold source and managed proxy files.
 
-Editors on MacBook Pros, anywhere on the internet, browse the shoot's catalogue and pull proxies
-from the M1 Mac mini ingest hub, with no VPN, mesh or router changes on either side. They install
-the same app, open an invite link, and see the library.
+The default ComfyUI worker address is http://127.0.0.1:8188. To move visual inference, install the same Strada nodes and pinned model on the new worker. Bind ComfyUI to its private interface and restrict access to the S.A.M. host. In **Settings → Remote Sharing → S.A.M. visual search**, enter the worker’s private HTTP or HTTPS address and choose **Test & Apply**. S.A.M. sends a generated image and test phrase and verifies model compatibility before saving the address. Jobs already submitted finish on their original worker. The studio keeps its index and serves the same editor address.
 
-Fixed by the owner: one Mac mini is the hub (120 TB local plus network sources); editors set
-nothing up; the experience is seamless; only metadata and proxies leave the building, never
-originals.
+## Create a customer project
 
-## What is built (step 1)
+Expand **Projects** in the sidebar and choose **New Project**. In S.A.M. Studio Host, you can also use **File → New → Project**. Enter the job name and optional customer. To reopen a project, choose its name in the sidebar. Each project starts private to the owner who created it.
 
-New target `Sources/StadaMAMRemote` (macOS, Network.framework), tests in
-`Tests/StadaMAMRemoteTests` (20 tests, including real sockets and TLS).
+Use **Add Source Folder** to choose any readable folder mounted on the host. Local disks, USB storage, NEXIS workspaces and SMB shares are supported by the same workflow. **Enter host folder path** accepts an absolute Mac path. The folder chooser runs on the studio Mac. Adding a folder records its location. Only **Scan**, beside a saved folder, starts a recursive catalog pass. The scanner first counts supported media filenames below the selected root, including nested camera and package folders, then reads each file’s metadata. It skips symbolic links, AppleDouble sidecars and macOS housekeeping directories. The Project shows the discovery count and timing separately from files catalogued, skipped entries, time to the first catalogued clip, and elapsed time. **Open project clips** displays catalogued files as they arrive, before proxy generation. The studio owner can open the list without choosing initials. A scan probes files and can reuse matching verified proxies registered in the studio catalog. Proxy encoding and AI analysis have separate lifecycles.
+
+The folders inside each source folder appear in the project sidebar under **Folders**, as bins nested the way they are on disk. Each folder bin shows the clips in that folder and in the folders below it. A scan keeps them current: new folders with media appear, a folder whose clips have all gone disappears, and a moved clip moves to its new folder's bin. Folders without supported media, and generated **Proxies** and **Thumbnails** folders, have no bin. Folder bins are separate from the bins people make under **Bins**, which a scan never changes. Removing a source folder removes its folder bins. Projects scanned before this existed get their folder bins when the host next starts.
+
+Multiple projects may reference the same folder. Each project owns its catalog and editorial metadata. S.A.M. reuses technical source metadata for unchanged files. Adding overlapping folders or rescanning the same path keeps a single clip in each project.
+
+To rename a project as its owner, open it, select **Project Settings** from the gear, edit **Project name**, and choose **Rename project**. Existing links use the project ID and continue to open the same project.
+
+### Browse the bin and open the player
+
+Choose **All Clips** for the entire project or a saved bin name for its members. Both views include clips awaiting proxies. Click a row to inspect it. Double-click the row or press **Enter** on it to expand the player. **Back to** the bin, **Esc**, and the browser Back button restore the same list, filters and scroll position. Selecting the bin in the sidebar clears the search and date filters. Use **Next** for bins larger than 500 clips.
+
+Scan saves a representative JPEG in the project catalog when a source decoder, system thumbnail provider or verified proxy supplies a frame. The thumbnail survives a disconnected source and travels in a project metadata backup. The studio browser plays a verified proxy first. Before one is available it can stream a compatible mounted original at source resolution, including seeking and sound. For Sony X-OCN the player can also use a matching H.264 daily from the project.
+
+To give invited LAN or internet members the same original playback, the project owner can turn on **People with access → Allow members to play original files before proxies are ready**. This is off by default. Enabling it gives invited browsers the original file bytes, which recipients can save.
+
+### Sony MXF camera cards
+
+Start a source scan in **Project Settings → Source folders → Scan**. You can close the browser while the host works. If the host quits or restarts, reopen S.A.M. It automatically resumes the active source and shows its progress in Project Settings. If the drive is offline, remount it at the same path. S.A.M. retries every 15 seconds. It saves each catalogued file and each completed thumbnail attempt on the host SSD. An interruption during folder discovery repeats the directory listing. Folders you have only added wait for you to click **Scan**.
+
+**Playing mixed camera formats.** Select a video in **Clips**, or double-click to open the full player. S.A.M. tries a verified proxy, a matched daily, or the original according to your project access. For Avid DNxHD and DNxHR, or when the browser rejects a ProRes or other video, the host can prepare an H.264 MP4 from that same media. The player shows **Browser preview** when ready. The first viewing waits for encoding. Later viewers reuse the host copy. This review copy fits within 1280 × 720 and uses the first audio track mixed to stereo. The host keeps a replaceable playback cache alongside the project registry. Editorial downloads and finishing use the project's registered proxy and original asset ID.
+
+For Sony X-OCN, open the MXF in the bin. A matched daily or verified proxy can play immediately. When neither is available, a project owner can select **Prepare playback with Resolve** in the inspector. Leave the source and managed storage mounted while the studio worker renders and verifies the proxy. If a format needs a decoder that the host lacks, ingest a compatible proxy for that original.
+
+Add the parent card or archive folder and click **Scan**. Keep each original MXF beside its camera XML, for example `C0001.mxf` and `C0001M01.xml`. For Sony X-OCN, S.A.M. reads the recorded raster, codec variant and pixel aspect from that XML. The MXF supplies the timeline timecode, frame count and audio channels when its container can be probed. Rescanning updates existing entries in place.
+
+Double-click the MXF row. When one H.264 MOV or MP4 in the project matches one X-OCN original by clip name (ignoring extension), known nonzero start timecode, drop-frame setting, frame rate and frame count, the player shows **Daily preview** and the daily’s filename. The MXF borrows its cached thumbnail. Playback needs the daily online and uses the project’s original-sharing permission. Ambiguous matches are skipped. **No proxy** means the MXF still needs a registered editorial proxy for download or conform. Dailies can have different audio and framing.
+
+Open **Media Status** for counts across your projects. **Needs proxy** counts unique online video originals without an available editorial proxy. An offline original gets a red thumbnail outline in the clip grid and list. Its registered proxy can still play. Project owners can see the last known source path in the clip inspector.
+
+In the studio browser, open **Project settings → Sony X-OCN previews → Generate missing previews**. This queues scanned X-OCN originals with a catalog fingerprint and no online matching daily or accessible managed proxy. To test one file or generate an editorial proxy for a clip that already has a daily, open its MXF row and choose **Generate preview for this clip**. Project settings shows progress and any failure. A failed clip stays available for retry. Three consecutive failures pause the rest of that project. Queued jobs resume when the host reopens. Starting a scan and requesting a preview are separate actions.
+
+The studio Mac needs Resolve and the FFmpeg tools. Leave Resolve closed or in an empty Untitled Project. S.A.M. stages one original at a time through a read-only file descriptor, verifies its temporary SSD copy with SHA-256, and passes that local copy to Resolve. It can start Resolve headless, render the camera picture once to HEVC and copy the source audio tracks into a QuickTime file. It checks source identity, timecode, frame rate, frame count, display aspect and audio track layout, then registers the asset ID and source revision. The browser can stream or download the same verified file. For finishing in the studio Resolve panel, choose this project's metadata catalog and use **Reconnect Originals** with the source mounted. Choose an existing dedicated folder under **Project settings → Studio storage → Change project proxy folder**. Keep it outside the camera archive. The live project catalog stays on the host SSD. A project-specific proxy folder receives a checked catalog and source-map snapshot under **Catalog Backups** every 25 completed clips and at the end of a batch. These snapshots include the catalog, clip IDs, media paths, thumbnails and project folder list. Studio sign-in credentials are stored separately. An offline managed volume must be remounted before retrying.
+
+## Give someone access
+
+Use **People with access** inside the project. Enter a name, choose **Viewer** or **Editor**, and select **Create invite**. Copy the private link to that person. Studio Remote Sharing must be running at the configured public HTTPS address for remote access. **Revoke** blocks the invitation on the next request. The host owner manages sources, scanning and membership. Viewers can search and stream available project proxies. Editors also have the proxy download and manifest controls and can save supported cast bins. Any client playing a video receives its media bytes.
+
+Each request opens the catalog authorized by the grant. Legacy Remote Sharing invites continue to address the original studio library. New project-only media lives in a separate catalog. Opening a project does not import it into the legacy library. Each person receives a separate invitation for each project they join. Membership cannot revoke access a user already has through another project or directly on a storage share.
+
+## Keep an offline original searchable
+
+| Storage | Contents and behavior |
+| --- | --- |
+| Media type | S.A.M. automatically labels items **Video**, **Audio** or **Image**. Use **Media type** above the clip list to filter, or type a media type in **Search footage**. A movie with sound is Video. An audio recording with cover art is Audio. Existing records use catalogue metadata offline. Scan a source folder to discover audio files skipped by older builds. |
+| Source folders | Original media remains where the operator put it. The clip inspector checks whether the host can read its saved path. A disconnected drive or missing file shows **Source offline**. Remounting at the same path restores that availability indicator when the clip is reopened. In Project Settings, **Remove** detaches a folder and clears its exclusive clips from that project, including search results, bins, reviews and timeline cuts. Clips under another configured source in the project stay available. The action changes catalogue references only. Finishing requires the correct original. |
+| Managed proxy folder | One studio proxy root serves all projects. Find the current path in **Project settings → Studio storage**. Set the folder for new proxies in **S.A.M. Studio Host → Settings → Dialogue & Storage → Proxy storage**. A verified proxy on available storage can play with the original offline. A registered but unavailable proxy is flagged in clip details. Changing the destination requires planning migration for previously registered proxies. |
+| Project metadata | The host keeps project catalogs and the source metadata cache under its local Application Support directory. Search reads the project catalog. An unavailable source, partial scan or empty rescan preserves previously catalogued clips. Project clips can expose the verified proxy registered at scan time. A new scan alone never makes a proxy or a face/visual index. |
+| Backup destination | **Back Up Project Metadata** saves a uniquely named snapshot bundle to a folder selected by the owner. The bundle contains a checked SQLite catalog and a JSON description of the project and its source folders. The snapshot contains proxy references. Protect proxy media separately. A full host recovery also requires the studio registry, grant and audit records and appropriate key material. The project snapshot can be opened for recovery inspection. Automatic full-host restore and failover are separate deployment work. |
+
+For production, use an always-on managed proxy volume with disk redundancy, an independent versioned backup of the proxy files and local host metadata, and a periodic recovery test. Keep the live SQLite WAL catalog on local persistent storage. Write completed snapshots to separate backup storage. Confirm the actual storage, backup schedule and recovery behavior before claiming redundancy. [SQLite WAL limitations](https://sqlite.org/wal.html) · [SQLite Online Backup API](https://sqlite.org/backup.html)
+
+## Studio transport and clip routes
+
+New target `Sources/StradaMAMRemote` (macOS, Network.framework), tests in
+`Tests/StradaMAMRemoteTests` (20 tests, including real sockets and TLS).
 
 | Piece | File | What it does |
 | --- | --- | --- |
@@ -35,12 +84,14 @@ Routes (all `GET`/`HEAD`; every `/v1` route needs `Authorization: Bearer <token>
 | `/v1/info` | server name, API version, clip count, the signed-in editor's name |
 | `/v1/assets?q=&bin=&day=&utcOffset=&hasProxy=1&limit=&offset=` | page of clips: name, reel, picture format, frame rate, duration, start timecode, audio channels, notes, original size, and the best ready proxy (id, bytes, etag, Mbps). `q` is the catalogue's full-text search (names, notes, dialogue, tags, markers, people); `day` is the shoot day |
 | `/v1/assets/{id}` | the clip plus markers and subclips, dialogue, tags, and the bins it is in |
+| `/v1/assets/{id}/poster` | the catalogued JPEG for the current source revision, available to the clip’s project members |
+| `/v1/assets/{id}/original` | byte-range playback of a compatible online source before a verified proxy is available. The studio owner can preview it locally. Invited members require original sharing in that project and locked initials. |
 | `/v1/search?q=` | search hits with time offsets and snippets |
 | `/v1/bins` | bin tree with clip counts (smart bins included) |
 | `/v1/manifest?bin=&day=&q=` | every proxy a bin / day / search would download, with sizes and the total, for the background downloader |
-| `/v1/proxies/{proxyID}` | the **marked copy** of the proxy (428 until initials are locked; 202 + `Retry-After` while it is being made; 503 if the render failed) with: `Range`, `If-Range`, `ETag` / `If-None-Match`, `HEAD`. The only route that returns media |
+| `/v1/proxies/{proxyID}` | the **verified editorial proxy** (428 until initials are locked, 202 while the file is being checked or prepared, 503 if preparation failed) with: `Range`, `If-Range`, `ETag` / `If-None-Match`, `HEAD`. The only route that returns media |
 
-The service is read-only apart from the initials route. Not exposed: source paths, bookmarks, fingerprints, volume layout beyond the volume name, face
+The clip delivery routes are read-only. Owner project administration and permitted editorial actions are authenticated separately. Member responses omit: source paths, bookmarks, fingerprints, volume layout beyond the volume name, face
 embeddings (biometric), anything writable. There is no route that accepts a file path.
 
 ## Threat model
@@ -59,10 +110,10 @@ ingest state.
 | Eavesdropping or tampering on the way | Behind a tunnel: the tunnel's public TLS. Direct or via a passthrough relay: the mini terminates TLS with its own certificate and the invite carries its SHA-256 fingerprint; the client trusts only that (tested) |
 | A relay operator reading footage | Only if the relay terminates TLS (Cloudflare does). With a TCP passthrough relay and a pinned certificate it sees ciphertext and sizes only |
 | Slow-client or connection-flood abuse | Idle timeout 60 s, 128-connection cap, header size cap, no request bodies, chunked streaming so memory stays flat |
-| Editor shares the footage onward | The clean proxy is never served (every copy carries the StradaXR mark), and the tamper-evident audit trail records which editor pulled which proxy, when and how much. That shows who had access; it does not identify the leaker from a leaked file, and cannot stop someone filming a screen |
+| Editor shares the footage onward | Pilot media has no watermark. The tamper-evident audit trail records which editor pulled which proxy, when and how much. That shows who had access; it does not identify the leaker from a leaked file, and cannot stop someone filming a screen |
 | Mini is compromised through the server | Small surface (about 1,000 lines, read-only, no parsing of untrusted bodies). Run the server in the app's process only while Remote sharing is switched on; planned: move it into a separate low-privilege helper |
 
-Decided by the owner: **every editor sees the whole catalogue**, so there are no per-bin permissions.
+A project grant authorizes one project catalog. Bins organize that project’s clips. Legacy studio-library grants retain their existing library scope.
 Out of scope for now: end-to-end encryption of files at rest on the editors' laptops.
 
 ## Authentication and invites
@@ -77,31 +128,11 @@ Out of scope for now: end-to-end encryption of files at rest on the editors' lap
    `AVAssetResourceLoader` that adds the header.
 4. **Revoke** sets `revokedAt`; checked on every request.
 
-## Watermark, initials and the audit trail
+## Pilot delivery, initials and the audit trail
 
-Two separate things, both required by the owner.
+The studio shares registered, verified HEVC files with invited editors. The first request checks the file. The browser and Resolve panel wait for that check and use the same endpoint for seeking and downloading. A clean HEVC file is served byte for byte. Its asset ID and source revision are returned in the authenticated response.
 
-### Watermark
-
-Every remote proxy carries the production's mark, **StradaXR**, in the **lower-left quarter** of the
-picture: semi-transparent white with a soft shadow, inside that quarter (4% in from the left edge,
-5% up from the bottom, scaled to fit). It is the same for every editor. A test checks that every
-visible pixel of the mark is inside the lower-left quarter at three resolutions. The position is one
-constant (`WatermarkImage.marginX/marginY`) if it needs to move.
-
-- **Clean proxies never leave the mini.** The first time any editor asks for a proxy, the mini makes
-  the marked copy in the background (`WatermarkRenderer`: the proxy plus a transparent overlay image
-  through FFmpeg, HEVC at the remote bitrate, AAC audio), checks it against the source like any
-  proxy, and caches it. Until then the answer is `202` with `Retry-After`, and the downloader polls.
-  With the policy set to required and no renderer, nothing is served.
-- **One shared copy per proxy**, so cost is one re-encode per proxy and about one proxy's size of
-  disk, not per editor. Resume works because the copy is a static file.
-- **Relinking is unchanged.** The copy keeps the source's name, start timecode, reel, frame rate,
-  channel count and asset ID, and is verified against the source. It leaves out the source path that
-  ordinary proxies embed, so the mini's folder layout does not go to editors.
-- **It is a brand mark, not a tracing tool.** Every editor's copy is identical, so a leaked file does
-  not say who leaked it. Who downloaded it is the audit trail's job. If leak tracing is ever
-  required, a per-editor or forensic mark is a separate piece of work.
+New Strada remote HEVC proxies carry the asset ID and omit the studio source-path tag. For a legacy HEVC with private path metadata, the server makes a cached MOV by copying the compressed picture and sound packets and rebuilding the container metadata. Existing H.264 or ProRes-only libraries can still produce a cached HEVC compatibility copy. The studio pilot adds no watermark. Existing invites, initials and the audit log still apply.
 
 ### Initials
 
@@ -136,6 +167,10 @@ logged individually.
 
 There is no screen for the log yet (step 3).
 
+## S.A.M. browser access and visual search
+
+The studio operator can choose **Open S.A.M. in Browser** on this Mac with public sharing off. This creates a loopback session with separate, expiring local credentials. Remote editors use their personal HTTPS invite. Once a verified shared proxy is indexed, searching for a visual description returns clickable timecoded thumbnails as well as the existing text results. The visual results respect the selected bin and shoot day. ComfyUI runs at the private endpoint selected by the studio owner. The default uses loopback. [Set up the worker and run the visual-search test](../Integrations/ComfyUI/README.md).
+
 ## The browser app for editors (built)
 
 Decision: editors use the **browser**, not an installed app. The mini serves the app itself
@@ -150,7 +185,7 @@ is nothing for an editor to install or update, and it works on any computer with
 - **First sign-on:** the page asks for the editor's initials (2–4 letters) and locks them.
 - **Browse:** bins (nested, smart bins marked), shoot-day picker, search across names, dialogue, tags,
   markers and people; a table of clips with reel, picture format, duration, start timecode, proxy size.
-- **Play:** a clip opens with its marked copy in the player, with source timecode following the
+- **Play:** a clip opens with the verified HEVC file in the player, with source timecode following the
   playhead (drop-frame correct, checked against the Swift code's own test values), markers and dialogue
   that seek on click, the search match highlighted, Space / J / K / L and frame stepping (← →, Shift for
   ten). While the mini makes the editor's copy the first time, the page waits and polls.
@@ -168,8 +203,7 @@ is nothing for an editor to install or update, and it works on any computer with
   gets one itself from Let's Encrypt and renews it (next section). Behind a tunnel the tunnel supplies
   it. The mini's self-signed certificate (pinned by the native design) makes browsers warn, so it is
   only for a native client.
-- **Not yet:** poster thumbnails in the table (they must come from the marked copy, so they exist only
-  after someone has opened a clip, or after the overnight pre-render), and viewing on a phone is untested
+- **Not yet:** poster thumbnails in the table, and viewing on a phone is untested
   (the layout adapts to narrow widths).
 
 ## Directly on the owner's line, with a trusted certificate (built, not yet tried on the real line)
@@ -273,8 +307,7 @@ AAC at 64–96 kbps per channel.
 | Live scrubbing of one proxy | needs ≥ 10 Mbps sustained, so the editor's first look can stream but bulk work must be pulled |
 | Mini uplink, 5 editors each pulling a day | 180 GB/day out; at saturation 1 Gbps carries 5 editors at ~200 Mbps each |
 
-The studio line is **symmetric 1 Gbps from Bell** (about 900 Mbps real), so the mini's uplink is
-not the constraint: it carries 5 editors streaming (50 Mbps) with room to spare, a shoot day leaves it
+With a **symmetric 1 Gbps connection** delivering about 900 Mbps in practice, the host uplink can support this example: it carries 5 editors streaming (50 Mbps) with room to spare, a shoot day leaves it
 in about 6 minutes, and the first backfill of the whole proxy library (2–3 TB) takes 5–6 hours. The
 limit becomes each editor's own downlink. Still planned (step 4): a per-editor rate cap of roughly
 100–200 Mbps so one bulk pull cannot starve other editors or ingest.
@@ -317,12 +350,12 @@ timecodes out, no paths) is a possible later addition if editors need to check t
    tests plus FFmpeg tests that render a marked copy, check it against the source, confirm no server
    path is inside it, and confirm the mark is in the picture and in the lower-left quarter.
 3. **Owner side in the app (built, not yet seen running).** *Settings › Remote Sharing* (`App/RemoteSharing.swift`, `App/Views/RemoteSharingView.swift`, over `RemoteHub`): on/off switch, how editors reach this Mac (relay passthrough / tunnel / direct), public address and port, proxy folder in use, editors list (status, initials, last seen, bytes pulled) with Invite, Reset Initials and Revoke, and the audit trail (entry count, Verify, Export, Copy Anchor, recent activity). The self-signed certificate is made by `ServerIdentity`. The relay or tunnel agent itself is not started by the app yet: the screen shows the local port to point it at. Compiles in Xcode; planned from here: Settings › Remote Sharing: switch on, pick proxy folder(s) and the
-   watermark cache folder, choose transport; Invite editor / list / Revoke / Reset initials; audit log view
+   editorial cache folder, choose transport; Invite editor / list / Revoke / Reset initials; audit log view
    with filters, Verify, Export, and a daily emailed anchor; the audit key in the Keychain (or a 0600 file); show the link and a QR. Start the server and the relay
    or tunnel agent as one switch. Needs the `stradaxr` URL scheme in `Info.plist`; if the app is
    ever sandboxed it also needs the network server entitlement (it is not sandboxed today).
-3b. **Continuous ingest (done).** Watch folders (*Settings › Watch Folders*) import new clips by themselves and make both the local proxy and the `remoteHEVC` proxy, so editors always have something to pull; remote proxies are written under `<proxy folder>/Remote/` so they never replace the local ones. See `Sources/StadaMAMMedia/IngestEngine.swift`.
-4. **Operations.** Pre-render the day's marked copies overnight and evict old ones, per-editor rate cap and concurrent
+3b. **Continuous ingest (done).** Watch folders (*Settings › Watch Folders*) import new clips by themselves and make both the local proxy and the `remoteHEVC` proxy, so editors always have something to pull; remote proxies are written under `<proxy folder>/Remote/` so they never replace the local ones. See `Sources/StradaMAMMedia/IngestEngine.swift`.
+4. **Operations.** Warm the editorial cache overnight and evict old compatibility copies, per-editor rate cap and concurrent
    stream cap, last-seen in the editors list, generate and persist the self-signed certificate,
    token rotation, expiry defaults.
 5. **Editor mode (browser version done, see above).** Still to build: the background downloader; the original plan was a Remote mode in the same app: a `RemoteClient` (the wire types are already
@@ -338,8 +371,25 @@ timecodes out, no paths) is a possible later addition if editors need to check t
 
 ## Open questions for the owner
 
-1. ~~Mini's upload bandwidth~~: answered, symmetric 1 Gbps (Bell). Bell business fibre, no hosting restriction (confirmed).
+1. Confirm the host uplink speed and service terms before enabling internet access.
 2. ~~Watermark and audit trail~~: decided. StradaXR mark, lower-left quarter, same for everyone; initials locked at first sign-on; robust audit trail. Still to ask the insurer or distributor: is that enough, or is per-editor tracing from the file itself required?
 3. Which transport: ask Cloudflare, or go straight to a small relay server we control?
 4. How many editors at once, and do they stream to review or only pull and cut locally?
-5. ~~Permissions~~: every editor sees the whole catalogue (decided).
+5. Grant each editor access to the projects they need.
+
+
+### Virtual cast bins in the browser
+
+Choose **Cast bins** and add everyone who must appear in the clip, or type **Find me all clips with both Alex and Jordan** in Search footage and press Enter. A clip can contain the people at different times. Each asset appears once. **Thumbnails** shows cached clip frames and **Metadata** shows clip name, reel, format, duration, match timecode and dialogue. Use Previous and Next to move through all pages. **Save bin** in the studio browser saves the people as a shared, dynamic bin. Editors can open it and refine their own view. No media is copied.
+
+Enter **explosion** under **Spoken word or phrase** to search transcript lines in the current bin. **Any speaker** includes unlabelled lines. Selecting a named speaker requires an assigned label on the same line. The result cues the start of the matching transcript segment. The studio can set a label under **Dialogue → Label speaker**. Use the Mac app’s **Dialogue → Analyse with A.I.** to transcribe clips that have no text yet. Filename, reel and notes can further narrow the bin.
+
+The background worker scans new verified proxies about every two seconds of footage and resumes from its saved position. The cast-bin header reports completed scans and the clip inspector reports scan progress. Short appearances between samples can be missed. A contribution to the cast index is per person and original asset. The same asset stays in a bin once regardless of its duration or number of saved samples.
+
+Keep the live SQLite catalog on the host SSD. USB, mounted SMB and available AFP shares can supply media through the normal macOS mount paths. Membership and dialogue queries use the local database. Displaying a thumbnail checks its registered proxy and playback needs an online verified proxy. Before migrating to a faster host, make a consistent database backup, restore it on local SSD, reconnect mounts, verify proxy paths, permissions, editor access and timecode playback, and compare cast and transcript counts. Stop the old writer at cutover. Indexing throughput over the studio network still needs a measured ingest trial.
+
+### Match playback and cast in S.A.M.
+
+Visual hits and timecoded catalog hits start a two-second preview at the result, clipped to the available footage. Replay repeats the excerpt. Open full clip switches to normal playback. Each cast member appears once per clip. A named cast result and its inspector timecode open the first detected appearance. Object and action tags retain their recorded time ranges. Expand a repeated tag and select the timecode for the occurrence you want. The preview stops at two seconds or the end of the range, whichever comes first.
+
+On the Mini, open **Find faces** in the studio browser. Unknown faces appear as thumbnails with a name field. Type a name and press **Enter**. The host automatically scans new verified proxies with Apple Vision and adds timestamps for returning cast. New unknown portraits appear as the scan progresses. The number beneath each portrait counts distinct clips. To correct a name, open **Named**. When a correction matches one other saved name, choose **Same person** to combine their records or **Different person** to keep two people with the same name. Studio naming uses the local authenticated listener. Remote editor invites retain read access to named sightings.

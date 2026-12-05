@@ -12,6 +12,10 @@ public struct Bin: Codable, Identifiable, Hashable, Sendable, FetchableRecord, P
     public var castMemberIDs: String? = nil
     public var castPeople: [String]? { castMemberIDs.map { $0.split(separator: ",").map(String.init) } }
     public var smartQuery: String?
+    /// For a folder bin: the folder on disk it mirrors. Folder bins are made and kept up to date
+    /// by scanning; their clips are the clips in that folder, and in its subfolders through
+    /// the nested folder bins.
+    public var folderPath: String? = nil
     public var sortIndex: Int
     public var createdAt: Date
 
@@ -26,6 +30,7 @@ public struct Bin: Codable, Identifiable, Hashable, Sendable, FetchableRecord, P
     }
 
     public var isSmart: Bool { smartQuery != nil || castMemberIDs != nil }
+    public var isFolder: Bool { folderPath != nil }
 }
 
 /// A bin with its nested bins, ready to show as an outline.
@@ -122,6 +127,80 @@ extension Catalog {
         var counts: [String: Int] = [:]
         for bin in try bins() { counts[bin.id] = try assetIDs(inBin: bin.id).count }
         return counts
+    }
+
+    // MARK: Folder bins
+
+    /// Makes the bins for one source folder match its folders on disk, as far as they hold
+    /// catalogued clips: a bin named after the source folder, with a nested bin for each folder
+    /// below it that holds clips (directly or further down), and each clip in the bin of the folder
+    /// it is in. Folders that no longer hold clips lose their bins. Other bins are untouched.
+    @discardableResult
+    public func syncFolderBins(root rawRoot: String, name: String? = nil) throws -> Int {
+        let root = Self.trimmedFolder(rawRoot)
+        let prefix = root == "/" ? "/" : root + "/"
+        return try db.write { db in
+            let assets = try Row.fetchAll(db, sql: "SELECT id, sourcePath FROM asset WHERE instr(sourcePath, ?) = 1",
+                                          arguments: [prefix])
+            // Every folder that holds a clip, and every folder between it and the root.
+            var folders: Set<String> = [root]
+            var folderOf: [String: String] = [:]
+            for row in assets {
+                let id: String = row["id"], path: String = row["sourcePath"]
+                var folder = (path as NSString).deletingLastPathComponent
+                folderOf[id] = folder
+                while folder.count > root.count, folders.insert(folder).inserted {
+                    folder = (folder as NSString).deletingLastPathComponent
+                }
+            }
+            if assets.isEmpty { folders = [] }
+            let existing = try Bin.filter(sql: "folderPath = ? OR instr(folderPath, ?) = 1", arguments: [root, prefix]).fetchAll(db)
+            var byPath = Dictionary(existing.map { ($0.folderPath!, $0) }, uniquingKeysWith: { first, _ in first })
+            // Gone or empty folders go first; their nested bins and memberships cascade.
+            for bin in existing where !folders.contains(bin.folderPath!) {
+                try Bin.deleteOne(db, key: bin.id)
+                byPath[bin.folderPath!] = nil
+            }
+            // Parents before children, so each bin can point at its parent's bin.
+            for folder in folders.sorted(by: { ($0.count, $0) < ($1.count, $1) }) {
+                let parentID = folder == root ? nil : byPath[(folder as NSString).deletingLastPathComponent]?.id
+                let label = folder == root ? (name ?? (root as NSString).lastPathComponent) : (folder as NSString).lastPathComponent
+                var bin = byPath[folder] ?? Bin(name: label, parentID: parentID)
+                bin.folderPath = folder
+                bin.name = label.isEmpty ? folder : label
+                bin.parentID = parentID
+                try bin.save(db)
+                byPath[folder] = bin
+            }
+            // Each clip sits in the bin of its own folder and no other folder bin of this source.
+            let binIDs = byPath.values.map(\.id)
+            if !binIDs.isEmpty {
+                try db.execute(sql: "DELETE FROM binItem WHERE binID IN (\(binIDs.map { _ in "?" }.joined(separator: ",")))",
+                               arguments: StatementArguments(binIDs))
+            }
+            let now = Date()
+            for (assetID, folder) in folderOf {
+                guard let bin = byPath[folder] else { continue }
+                try db.execute(sql: "INSERT OR IGNORE INTO binItem (binID, assetID, addedAt) VALUES (?, ?, ?)",
+                               arguments: [bin.id, assetID, now])
+            }
+            return byPath.count
+        }
+    }
+
+    /// Removes the folder bins of a source folder, e.g. when the folder is taken out of a project.
+    public func removeFolderBins(root rawRoot: String) throws {
+        let root = Self.trimmedFolder(rawRoot)
+        let prefix = root == "/" ? "/" : root + "/"
+        try db.write { db in
+            _ = try Bin.filter(sql: "folderPath = ? OR instr(folderPath, ?) = 1", arguments: [root, prefix]).deleteAll(db)
+        }
+    }
+
+    private static func trimmedFolder(_ path: String) -> String {
+        var path = (path as NSString).standardizingPath
+        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+        return path
     }
 
     /// The ordinary bins a clip has been placed in.

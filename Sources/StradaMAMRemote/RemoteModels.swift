@@ -98,6 +98,8 @@ public struct RemoteBin: Codable, Equatable, Sendable {
     public var castPeople: [String]? = nil
     public var isSmart: Bool
     public var count: Int
+    /// Mirrors a folder on disk; made by scanning, not by hand.
+    public var isFolder: Bool = false
 }
 
 public struct RemoteSearchHit: Codable, Equatable, Sendable {

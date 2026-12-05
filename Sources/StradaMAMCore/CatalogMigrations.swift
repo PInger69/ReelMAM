@@ -320,6 +320,11 @@ extension Catalog {
                 );
                 """)
         }
+        migrator.registerMigration("v22-folder-bins") { db in
+            // A folder bin mirrors one folder of a source on disk; it is rebuilt by each scan.
+            try db.alter(table: "bin") { t in t.add(column: "folderPath", .text) }
+            try db.create(index: "bin_folderPath", on: "bin", columns: ["folderPath"])
+        }
         return migrator
     }
 }

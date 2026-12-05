@@ -247,9 +247,17 @@ function drawBins() {
     if(!state.me.canManageProjects)rows.push(h('button',{class:'item'+(castBin && !castBin.saved?' on':''),onclick:()=>enterCastBin()},icon('smart'),'Cast bins'));
   }
   if (!state.me.projectName && !state.me.canManageProjects && state.me.canNameFaces) rows.push(h('button', {class:'item' + (faceView ? ' on' : ''), onclick: () => setFaceView(true)}, 'Find faces'));
-  if (state.bins.length) rows.push(h('h3', {}, 'Bins'));
   const walk = (parent, depth) => children(parent).forEach(b => { rows.push(item(b.name, b.isSmart ? 'smart' : 'folder', b.id, b.count, depth)); walk(b.id, depth + 1); });
-  walk('', 0);
+  const tops = children('');
+  // Folders mirror the project's source folders on disk and are kept up to date by each scan;
+  // Bins are the ones people make.
+  const section = (title, list) => {
+    if (!list.length) return;
+    rows.push(h('h3', {}, title));
+    list.forEach(b => { rows.push(item(b.name, b.isSmart ? 'smart' : 'folder', b.id, b.count, 0)); walk(b.id, 1); });
+  };
+  section('Folders', tops.filter(b => b.isFolder));
+  section('Bins', tops.filter(b => !b.isFolder));
   side.replaceChildren(...rows);
 }
 

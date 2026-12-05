@@ -175,6 +175,19 @@ final class StudioProjects: @unchecked Sendable {
         for source in pending { _ = try finishRemoval(source, catalog: catalog(source.projectID)) }
         if try previews.hasPending() { previews.resume(registry: self) }
         try resumeScans()
+        // Projects scanned before folder bins existed get them now, from what is already catalogued.
+        Task.detached(priority: .utility) { [self] in
+            do {
+                for project in try projects() {
+                    let target = try catalog(project.id)
+                    for source in try sources(project.id) where source.scanPhase == nil && source.status != "Removing" {
+                        try target.syncFolderBins(root: source.path)
+                    }
+                }
+            } catch {
+                NSLog("S.A.M. could not build folder bins: %@", error.localizedDescription)
+            }
+        }
         if automaticTranscription {
             Task.detached(priority: .utility) { [self] in
                 do {
@@ -279,6 +292,17 @@ final class StudioProjects: @unchecked Sendable {
     }
 
     private func finishRemoval(_ source: ProjectSource, catalog: Catalog) throws -> Int {
+        let removed = try pruneRemovedSource(source, catalog: catalog)
+        // The folder's bins go with it. A folder that is also inside another of the project's
+        // sources keeps its place in that source's bins, so those are rebuilt.
+        try catalog.removeFolderBins(root: source.path)
+        for other in try sources(source.projectID) where other.id != source.id && other.scanPhase == nil {
+            try catalog.syncFolderBins(root: other.path)
+        }
+        return removed
+    }
+
+    private func pruneRemovedSource(_ source: ProjectSource, catalog: Catalog) throws -> Int {
         // Keep source configuration stable until project references and preview jobs are pruned.
         // If the registry commit is interrupted, the Removing marker makes this safe to replay.
         try db.write { registry in
@@ -657,6 +681,11 @@ final class StudioProjects: @unchecked Sendable {
             source.status = Self.waitingForSource
         }
         try saveProgress()
+        if source.scanPhase == nil {
+            // The folders on disk become the project's folder bins.
+            do { try target.syncFolderBins(root: source.path) }
+            catch { NSLog("S.A.M. could not update folder bins for %@: %@", source.path, error.localizedDescription) }
+        }
         if automaticTranscription, source.scanPhase == nil {
             do {
                 try transcription.enqueue(projectID: source.projectID, catalog: target, sourceRoots: [source.path])

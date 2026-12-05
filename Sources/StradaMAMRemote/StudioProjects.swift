@@ -174,20 +174,20 @@ final class StudioProjects: @unchecked Sendable {
         let pending = try db.read { try ProjectSource.filter(Column("status") == "Removing").fetchAll($0) }
         for source in pending { _ = try finishRemoval(source, catalog: catalog(source.projectID)) }
         if try previews.hasPending() { previews.resume(registry: self) }
-        try resumeScans()
         // Projects scanned before folder bins existed get them now, from what is already catalogued.
-        Task.detached(priority: .utility) { [self] in
-            do {
-                for project in try projects() {
-                    let target = try catalog(project.id)
-                    for source in try sources(project.id) where source.scanPhase == nil && source.status != "Removing" {
-                        try target.syncFolderBins(root: source.path)
-                    }
+        // This runs before scans resume and before anything else opens the catalogues, so nothing
+        // races it; it only reads clip paths, so it is quick.
+        do {
+            for project in try projects() {
+                let target = try catalog(project.id)
+                for source in try sources(project.id) where source.scanPhase == nil && source.status != "Removing" {
+                    try target.syncFolderBins(root: source.path)
                 }
-            } catch {
-                NSLog("S.A.M. could not build folder bins: %@", error.localizedDescription)
             }
+        } catch {
+            NSLog("S.A.M. could not build folder bins: %@", error.localizedDescription)
         }
+        try resumeScans()
         if automaticTranscription {
             Task.detached(priority: .utility) { [self] in
                 do {

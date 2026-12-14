@@ -123,7 +123,7 @@ local function render()
         {"ColorSpaceTag",renderTag}, {"GammaTag",renderTag}, {"DataBurnIn","None"}}) do
         requireResult(scratch:SetRenderSettings({[pair[1]]=pair[2]}), "Resolve rejected " .. pair[1] .. ".")
     end
-    scratch:SetRenderSettings({VideoQuality=10000}) -- Some Resolve editions use the encoder default.
+    scratch:SetRenderSettings({VideoQuality=500}) -- Some Resolve editions use the encoder default.
     job = requireResult(scratch:AddRenderJob(), "Resolve could not enqueue the preview.")
     requireResult(scratch:StartRendering({job}, false), "Resolve could not start the preview.")
     local deadline = os.time() + math.max(600, tonumber(arg[8] or "3600") * 8)

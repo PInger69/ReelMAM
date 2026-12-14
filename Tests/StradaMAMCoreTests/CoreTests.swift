@@ -154,12 +154,12 @@ private func makeAsset(_ path: String, start: Int = 0, duration: Int = 240, reel
 
     @Test func remotePresetStaysInTheBitrateBand() {
         let preset = ProxyPreset.remoteHEVC
-        #expect(preset.height(forSourceHeight: 2160) == 1080)
-        #expect(preset.height(forSourceHeight: 720) == 720)
-        #expect(preset.videoBitrate(width: 1920, height: 1080) == 10_000_000)
-        #expect(preset.videoBitrate(width: 3840, height: 2160) == 10_000_000)   // capped
-        #expect((3_000_000...10_000_000).contains(preset.videoBitrate(width: 1280, height: 720)))
-        #expect(preset.videoBitrate(width: 320, height: 180) == 3_000_000)
+        #expect(preset.height(forSourceHeight: 2160) == 720)
+        #expect(preset.height(forSourceHeight: 486) == 486)
+        #expect(preset.videoBitrate(width: 1280, height: 720) == 500_000)
+        #expect(preset.videoBitrate(width: 1920, height: 1080) == 500_000)   // capped
+        #expect((200_000...500_000).contains(preset.videoBitrate(width: 960, height: 540)))
+        #expect(preset.videoBitrate(width: 320, height: 180) == 200_000)
         #expect(ProxyPreset.remoteCompressesAudio(channelsInTrack: 1) && ProxyPreset.remoteCompressesAudio(channelsInTrack: 2))
         #expect(!ProxyPreset.remoteCompressesAudio(channelsInTrack: 6))
         #expect(ProxyPreset.allCases.contains(.remoteHEVC) && ProxyPreset(rawValue: "remoteHEVC") == .remoteHEVC)
@@ -175,7 +175,7 @@ private func makeAsset(_ path: String, start: Int = 0, duration: Int = 240, reel
             #expect(a.contains("01:00:00:00") && a.contains("reel_name=A001"))
             #expect(a.contains("\(ProxyMetadataKey.assetID)=\(asset.id)"))
             #expect(a.contains("hvc1") && a.contains("aac") && !a.contains("pcm_s16le"))
-            #expect(a.contains("10000000") && a.contains("12000000"))
+            #expect(a.contains("500000") && a.contains("800000"))
         }
         #expect(args(.software).contains("libx265"))
         #expect(args(.videoToolbox).contains("hevc_videotoolbox"))
@@ -192,7 +192,7 @@ private func makeAsset(_ path: String, start: Int = 0, duration: Int = 240, reel
             #expect(a.contains("/t/o.png") && a.contains("01:00:00:00") && a.contains("reel_name=A001"))
             #expect(a.contains("\(ProxyMetadataKey.assetID)=\(asset.id)"))
             #expect(a.contains("\(WatermarkRenderPlan.metadataKey)=StradaXR"))
-            #expect(a.contains("hvc1") && a.contains("aac") && a.contains("10000000"))
+            #expect(a.contains("hvc1") && a.contains("aac") && a.contains("500000"))
             #expect(!a.joined(separator: " ").contains("/Volumes/RAID"))
             #expect(a.contains("-map_metadata") && a[a.firstIndex(of: "-map_metadata")! + 1] == "-1")
         }

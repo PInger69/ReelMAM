@@ -89,6 +89,7 @@ public final class RemoteHub: @unchecked Sendable {
     private let studioCast: StudioCast?
     private let catalog: Catalog
     private let posterBackfill = ProjectPosterBackfill()
+    private let reviewBackfill = ProjectPosterBackfill(batchSize: 1)
     private let verifyPosterProxy: VisualSearchService.ProxyCheck?
     private let directory: String
     let projects: StudioProjects
@@ -165,6 +166,15 @@ public final class RemoteHub: @unchecked Sendable {
 
     public func indexPendingPosters(proxyRoot: String) async throws -> Bool {
         try await posterBackfill.run(studio: catalog, projects: projects, proxyRoot: proxyRoot, verify: verifyPosterProxy)
+    }
+
+    /// Makes the next clip's compact review before anyone asks for it, one at a time.
+    public func prepareNextReview(proxyRoot: String) async throws -> Bool {
+        let provider = provider, cache = projects.browserPlayback
+        return try await reviewBackfill.run(studio: catalog, projects: projects, proxyRoot: proxyRoot, verify: nil) { asset, roots, catalog, project in
+            _ = try await RemoteAPI.prepareReviewAhead(for: asset, project: project, catalog: catalog, roots: roots,
+                                                       delivery: provider, cache: cache)
+        }
     }
 
     public func indexVisualCatalogs(proxyRoot: String) throws -> (message: String, moreWork: Bool) {

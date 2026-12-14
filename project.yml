@@ -32,8 +32,8 @@ targets:
         CFBundleDisplayName: S.A.M.
         CFBundleName: S.A.M.
         CFBundleIconFile: AppIcon
-        CFBundleShortVersionString: "0.2.0"
-        CFBundleVersion: "13"
+        CFBundleShortVersionString: "0.3.0"
+        CFBundleVersion: "39"
         LSMinimumSystemVersion: "14.0"
         LSApplicationCategoryType: public.app-category.video
         NSLocalNetworkUsageDescription: S.A.M. connects to the private ComfyUI worker you choose for visual search.
@@ -105,8 +105,8 @@ targets:
         CFBundleDisplayName: S.A.M.
         CFBundleName: S.A.M.
         CFBundleIconFile: AppIcon
-        CFBundleShortVersionString: "0.2.0"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "0.3.0"
+        CFBundleVersion: "3"
         LSMinimumSystemVersion: "14.0"
         LSApplicationCategoryType: public.app-category.video
         NSLocalNetworkUsageDescription: Connect to the S.A.M. host you choose.

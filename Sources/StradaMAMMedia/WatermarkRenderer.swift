@@ -64,6 +64,7 @@ public final class RemoteProxyRenderer: ProxyDeliveryProvider, @unchecked Sendab
         let fingerprint: String?
     }
     private var directFiles: [String: CheckedFile] = [:]
+    private var reviewable: [String: CheckedFile] = [:]
     private var running = Set<String>()
     private var failures: [String: (message: String, at: Date)] = [:]
     /// Try the media engine first; software when the hardware encoder refuses.
@@ -116,6 +117,38 @@ public final class RemoteProxyRenderer: ProxyDeliveryProvider, @unchecked Sendab
             running.remove(output)
             if case .success(true) = result { directFiles[proxy.id] = version }
             if case .failure(let error) = result { failures[output] = (error.localizedDescription, Date()) }
+            lock.unlock()
+        }
+        return .preparing
+    }
+
+    /// A review is re-encoded without metadata, so without a mark to burn in it can be made from the
+    /// verified registered proxy: no editorial copy has to be converted first.
+    public func reviewSource(for proxy: ProxyRecord, asset: Asset) -> ProxyDeliveryState {
+        guard mode == .editorial else { return state(for: proxy, asset: asset) }
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: proxy.path),
+              let proxyDate = attributes[.modificationDate] as? Date,
+              let bytes = attributes[.size] as? NSNumber else { return .failed("Proxy is offline") }
+        let version = CheckedFile(path: proxy.path, bytes: bytes.int64Value, modified: proxyDate,
+                                  fileID: (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0,
+                                  fingerprint: asset.fingerprint)
+        let job = "review\n" + proxy.id
+        lock.lock(); defer { lock.unlock() }
+        if reviewable[proxy.id] == version { return .ready(path: proxy.path) }
+        if running.contains(job) { return .preparing }
+        if let failure = failures[job], Date().timeIntervalSince(failure.at) < retryFailedAfter {
+            return .failed(failure.message)
+        }
+        failures[job] = nil
+        running.insert(job)
+        queue.addOperation { [self] in
+            let result = Result { _ = try verifiedProbe(proxy: proxy, asset: asset) }
+            lock.lock()
+            running.remove(job)
+            switch result {
+            case .success: reviewable[proxy.id] = version
+            case .failure(let error): failures[job] = (error.localizedDescription, Date())
+            }
             lock.unlock()
         }
         return .preparing

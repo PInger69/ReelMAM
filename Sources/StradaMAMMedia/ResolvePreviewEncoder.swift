@@ -464,7 +464,7 @@ public final class ResolvePreviewEncoder {
             guard let script = Bundle.module.url(forResource: "ResolvePreview", withExtension: "lua") else {
                 throw ResolvePreviewError("The Resolve worker script is missing from the studio build.")
             }
-            let scale = min(1, min(1920 / Double(asset.displayWidth), 1080 / Double(asset.height)))
+            let scale = min(1, min(1280 / Double(asset.displayWidth), 720 / Double(asset.height)))
             func pixels(_ value: Int) -> Int { max(2, 2 * Int((Double(value) * scale / 2).rounded())) }
             let rate = asset.frameRate
             let rateText = rate.denominator == 1 ? String(rate.numerator) : String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), rate.fps)

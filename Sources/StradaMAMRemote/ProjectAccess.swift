@@ -44,7 +44,7 @@ extension RemoteAPI {
         guard let projects, let project = try? projects.project(id) else { return .error(403,"project access required") }
         var accountMembership: HostAccountStore.ProjectMembership?
         if let accountID = grant.accountID {
-            accountMembership = try accountService?.users.membership(userID: accountID, projectID: id)
+            accountMembership = try accountService?.membership(userID: accountID, projectID: id)
             guard let accountMembership else { return .error(403,"project access required") }
             if grant.isAccountResolvePanel {
                 guard accountMembership.canEdit, accountMembership.id == grant.projectMembershipID else {
@@ -116,6 +116,7 @@ extension RemoteAPI {
     private func accessibleProjects(_ registry: StudioProjects, grant: EditorGrant) throws -> [StudioProject] {
         let all = try registry.projects()
         if let accountID = grant.accountID, let accountService {
+            if accountService.studioWideAccess { return all }
             let ids = try accountService.users.projectIDs(userID: accountID)
             return all.filter { ids.contains($0.id) }
         }

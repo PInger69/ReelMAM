@@ -1,5 +1,7 @@
 # StradaXR A.I. MAM
 
+For the current approved-user studio rollout, password sign-in, compact review copies and client cache, see [Studio client rollout](docs/studio-client-rollout.md). This supersedes older invite-only descriptions for this deployment.
+
 A visually rich media asset manager for macOS. Catalogue every clip, generate proxies that
 always lead back to the camera original, mark and scrub fast, and search footage by what is
 said and shown in it.

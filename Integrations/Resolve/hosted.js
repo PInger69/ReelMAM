@@ -11,6 +11,8 @@ const { setTimeout: delay } = require('node:timers/promises');
 const hash = value => createHash('sha256').update(value).digest('hex');
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const revision = /^sr1-[0-9a-f]{64}$/;
+// Proxies rendered on the host have UUIDs; those published by project ingest are named by a SHA-256 digest.
+const proxyID = { test: value => uuid.test(value) || (typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)) };
 
 function parseLink(value) {
     let link;
@@ -84,7 +86,7 @@ class HostedLibrary {
             }
             for (const asset of page.items) {
                 if (uuid.test(asset?.id) && revision.test(asset.sourceRevision) && typeof asset.fileName === 'string') {
-                    clips.set(asset.id, { ...asset, proxy: uuid.test(asset.proxy?.id) ? asset.proxy : null });
+                    clips.set(asset.id, { ...asset, proxy: proxyID.test(asset.proxy?.id) ? asset.proxy : null });
                 }
             }
             offset += page.items.length;
@@ -133,7 +135,7 @@ class HostedLibrary {
     }
 
     async media(asset, options) {
-        if (!uuid.test(asset?.id) || !revision.test(asset.sourceRevision) || !uuid.test(asset.proxy?.id)) {
+        if (!uuid.test(asset?.id) || !revision.test(asset.sourceRevision) || !proxyID.test(asset.proxy?.id)) {
             throw Error('Refresh the project to verify the proxy.');
         }
         const route = 'proxies/' + asset.proxy.id;
@@ -212,4 +214,4 @@ function sameSource(record, fingerprint) {
     return revision(record.fingerprint) === revision(fingerprint);
 }
 
-module.exports = { HostedLibrary, requireOK, sameSource, uuid };
+module.exports = { HostedLibrary, proxyID, requireOK, sameSource, uuid };

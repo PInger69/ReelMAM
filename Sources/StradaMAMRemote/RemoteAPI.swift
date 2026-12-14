@@ -233,7 +233,7 @@ public final class RemoteAPI: @unchecked Sendable {
         let workspaceAccount = grant.projectID == nil ? grant.accountID : nil
         let admin = try workspaceAccount.flatMap { id in try accountService?.users.user(id) }
             .map { $0.email == accountService?.ownerEmail } ?? false
-        return RemoteMe(accountID: grant.accountID, canApproveAccounts: admin, canManageCurrentProject: projectOwner != nil,
+        return RemoteMe(studioWideAccess: accountService?.studioWideAccess, accountID: grant.accountID, canApproveAccounts: admin, canManageCurrentProject: projectOwner != nil,
                  canManageProjects: projectOwner != nil || workspaceAccount != nil,
                  projectName: activeProject?.name, projectID: activeProject?.id ?? grant.projectID,
                  projectRole: activeRole, canResolveOriginal: isLocalResolvePanel ? true : nil,

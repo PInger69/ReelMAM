@@ -75,6 +75,7 @@ final class RemoteSharingModel {
     private(set) var visualStatus = "Checking the visual index…"
     private var visualTask: Task<Void, Never>?
     private var posterTask: Task<Void, Never>?
+    private var reviewTask: Task<Void, Never>?
     private var faceTask: Task<Void, Never>?
 
     private weak var appModel: AppModel?
@@ -171,6 +172,14 @@ final class RemoteSharingModel {
                     while !Task.isCancelled, let root = self?.proxyFolder {
                         let advanced = (try? await hub.indexPendingPosters(proxyRoot: root)) ?? false
                         try? await Task.sleep(for: advanced ? .seconds(1) : .seconds(30))
+                    }
+                }
+            }
+            if let hub {
+                reviewTask = Task(priority: .utility) { [weak self] in
+                    while !Task.isCancelled, let root = self?.proxyFolder {
+                        let advanced = (try? await hub.prepareNextReview(proxyRoot: root)) ?? false
+                        try? await Task.sleep(for: advanced ? .milliseconds(200) : .seconds(30))
                     }
                 }
             }
@@ -355,7 +364,7 @@ final class RemoteSharingModel {
         }
     }
 
-    private func accountService(hub: RemoteHub, smtp: AccountSMTPSettings, password: String, owner: String) throws -> HostAccountService {
+    private func accountService(hub: RemoteHub, smtp: AccountSMTPSettings?, password: String, owner: String) throws -> HostAccountService {
         let support = AppNames.libraryFolder(in: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0])
         let remote = support.appendingPathComponent("Remote")
         let key = try AuditLog.loadOrCreateKey(at: remote.appendingPathComponent("accounts.key").path)
@@ -363,9 +372,13 @@ final class RemoteSharingModel {
         let host = UserDefaults.standard.string(forKey: "remotePublicHost") ?? ""
         let publicURL = host.isEmpty ? nil : URL(string: "https://" + host)
         let installer = support.appendingPathComponent("Distribution/S.A.M-Client.pkg")
-        return HostAccountService(users: users, grants: hub.grants, sender: { name, email, code in
-            try smtp.sendCode(name: name, email: email, code: code, password: password)
-        }, installer: installer, ownerEmail: owner, publicURL: publicURL)
+        let sender: HostAccountService.Sender?
+        if let smtp {
+            sender = { name, email, code in try smtp.sendCode(name: name, email: email, code: code, password: password) }
+        } else { sender = nil }
+        return HostAccountService(users: users, grants: hub.grants, sender: sender,
+                                  installer: installer, ownerEmail: owner, publicURL: publicURL, studioWideAccess: true,
+                                  manualRegistration: UserDefaults.standard.bool(forKey: "samManualRegistrationEnabled"))
     }
 
     func restoreAccountService() {
@@ -387,9 +400,14 @@ final class RemoteSharingModel {
             accountSignInConfigured = true
             accountConfigurationMessage = "Individual sign-in is enabled for studio owner \(owner)."
         } catch {
-            hub.accountService = nil
+            // Stored password credentials remain usable during an email configuration outage.
+            if let owner = UserDefaults.standard.string(forKey: "samAccountOwnerEmail").flatMap(HostAccountStore.normalizeEmail) {
+                hub.accountService = try? accountService(hub: hub, smtp: nil, password: "", owner: owner)
+            } else { hub.accountService = nil }
             accountSignInConfigured = false
-            accountConfigurationMessage = "Sign-in setup needs attention. Test the email sender and save the settings."
+            accountConfigurationMessage = UserDefaults.standard.bool(forKey: "samManualRegistrationEnabled")
+                ? "Email/password registration is enabled with manual administrator approval. Email delivery is not configured for password recovery."
+                : "Registration and password recovery need a tested email sender. Existing password accounts can still sign in."
         }
     }
 

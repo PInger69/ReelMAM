@@ -17,6 +17,12 @@ public enum ProxyDeliveryState: Sendable, Equatable {
 public protocol ProxyDeliveryProvider: Sendable {
     /// Returns the deliverable file or the state of its preparation.
     func state(for proxy: ProxyRecord, asset: Asset) -> ProxyDeliveryState
+    /// The file a compact review is made from. It need not be an editorial deliverable.
+    func reviewSource(for proxy: ProxyRecord, asset: Asset) -> ProxyDeliveryState
+}
+
+extension ProxyDeliveryProvider {
+    public func reviewSource(for proxy: ProxyRecord, asset: Asset) -> ProxyDeliveryState { state(for: proxy, asset: asset) }
 }
 
 /// Builds the FFmpeg run that turns a proxy into its watermarked remote copy. The overlay
@@ -59,7 +65,7 @@ public struct WatermarkRenderPlan: Sendable {
             : ["-c:v", "libx265", "-preset", "veryfast", "-b:v", "\(rate)", "-maxrate", "\(peak)",
                "-bufsize", "\(peak * 2)", "-x265-params", "bframes=0:keyint=\(gop):min-keyint=\(gop):log-level=error"]
         args += ["-tag:v", "hvc1", "-g", gop]
-        args += asset.audioChannels <= 8 ? ["-c:a", "aac", "-b:a", "128k"] : ["-c:a", "pcm_s16le"]
+        args += asset.audioChannels <= 8 ? ["-c:a", "aac", "-b:a", "64k"] : ["-c:a", "pcm_s16le"]
         args += ["-timecode", asset.startTimecode.description]
         if let reel = asset.reelName, !reel.isEmpty { args += ["-metadata:s:v:0", "reel_name=\(reel)"] }
         args += ["-metadata", "\(ProxyMetadataKey.assetID)=\(asset.id)",

@@ -1,12 +1,13 @@
 #if os(macOS)
 import AVFoundation
+import CryptoKit
 import Foundation
 import ImageIO
 import StradaMAMCore
 import UniformTypeIdentifiers
 
-/// A small, bounded cache of stills from the same verified proxy the player opens.
-/// Requests can browse the catalog immediately while a first scrub strip is prepared.
+/// Stills from the same verified proxy the player opens. The host prepares them ahead of time
+/// and keeps them on disk, so hovering a clip rarely has to wait.
 final class ThumbnailScrub: @unchecked Sendable {
     static let shared = ThumbnailScrub()
 
@@ -37,6 +38,12 @@ final class ThumbnailScrub: @unchecked Sendable {
     private let lock = NSLock()
     private var pending = Set<Key>()
     private var cached: [Key: Cached] = [:]
+    private let directory: URL
+
+    init(directory: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("com.stradaxr.mam/ScrubStrips")) {
+        self.directory = directory
+    }
 
     func strip(for asset: Asset, path: String, revision: String) -> State {
         guard asset.durationFrames > 0, asset.durationSeconds.isFinite, asset.durationSeconds > 0 else { return .unavailable }
@@ -51,19 +58,60 @@ final class ThumbnailScrub: @unchecked Sendable {
                 }
                 if now.timeIntervalSince(entry.lastUsed) < 60 { return .unavailable }
             }
-            guard pending.count < 2, pending.insert(key).inserted else { return .preparing }
-            Task.detached(priority: .utility) { [self] in
-                let strip = await Self.prepare(key)
-                lock.withLock {
-                    pending.remove(key)
-                    cached[key] = Cached(lastUsed: Date(), strip: strip)
-                    if cached.count > 24, let oldest = cached.min(by: { $0.value.lastUsed < $1.value.lastUsed }) {
-                        cached.removeValue(forKey: oldest.key)
-                    }
-                }
+            if let strip = stored(key) {
+                remember(key, strip)
+                return .ready(strip)
             }
+            // Three, so the one the background sweep may hold still leaves two for hovering.
+            guard pending.count < 3, pending.insert(key).inserted else { return .preparing }
+            Task.detached(priority: .utility) { [self] in await make(key) }
             return .preparing
         }
+    }
+
+    /// Prepares and keeps a clip's strip before anyone asks for it. One already kept is left alone.
+    func prewarm(for asset: Asset, path: String, revision: String) async {
+        guard asset.durationFrames > 0 else { return }
+        let key = Key(path: path, revision: revision, frames: asset.durationFrames, rate: asset.frameRate)
+        let wanted: Bool = lock.withLock {
+            // A proxy that just failed is not decoded again on every sweep.
+            if let entry = cached[key], entry.strip == nil, Date().timeIntervalSince(entry.lastUsed) < 3600 { return false }
+            return !FileManager.default.fileExists(atPath: file(key).path) && pending.insert(key).inserted
+        }
+        if wanted { await make(key) }
+    }
+
+    private func make(_ key: Key) async {
+        let strip = await Self.prepare(key)
+        if let strip, let data = try? JSONEncoder().encode(strip) {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                     attributes: [.posixPermissions: 0o700])
+            try? data.write(to: file(key), options: .atomic)
+        }
+        lock.withLock {
+            pending.remove(key)
+            remember(key, strip)
+        }
+    }
+
+    /// Call with the lock held.
+    private func remember(_ key: Key, _ strip: Strip?) {
+        cached[key] = Cached(lastUsed: Date(), strip: strip)
+        if cached.count > 200, let oldest = cached.min(by: { $0.value.lastUsed < $1.value.lastUsed }) {
+            cached.removeValue(forKey: oldest.key)
+        }
+    }
+
+    private func file(_ key: Key) -> URL {
+        let identity = "\(key.path)|\(key.revision)|\(key.frames)|\(key.rate)"
+        let name = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+        return directory.appendingPathComponent(name + ".json")
+    }
+
+    private func stored(_ key: Key) -> Strip? {
+        guard Catalog.proxyPosterFileRevision(at: key.path) == key.revision,
+              let data = try? Data(contentsOf: file(key)) else { return nil }
+        return try? JSONDecoder().decode(Strip.self, from: data)
     }
 
     private static func prepare(_ key: Key) async -> Strip? {

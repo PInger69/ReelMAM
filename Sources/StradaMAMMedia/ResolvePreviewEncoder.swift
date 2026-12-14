@@ -52,6 +52,23 @@ public final class ResolvePreviewEncoder {
         }
     }
 
+    /// Each audio track as channels, layout, sample rate and codec, for comparing an original with its packaged preview.
+    /// Some recorders write PCM with no layout label (MXF mono, Blackmagic RAW stereo). Copying that audio
+    /// unchanged into a MOV makes FFprobe report the default label for the channel count, so an unlabelled
+    /// 1- or 2-channel track counts as mono or stereo. Other channel counts must match their label exactly.
+    static func audioTrackLayouts(_ result: FFProbeResult) -> [[String]] {
+        result.streams.filter { $0.codec_type == "audio" }.map {
+            let declared = $0.channel_layout ?? "unknown"
+            let layout: String
+            switch ($0.channels, declared) {
+            case (1, "unknown"): layout = "mono"
+            case (2, "unknown"): layout = "stereo"
+            default: layout = declared
+            }
+            return [String($0.channels ?? 0), layout, $0.sample_rate ?? "", $0.codec_name ?? ""]
+        }
+    }
+
     private static func pictureTiming(_ probe: FFProbeResult) -> String {
         guard let stream = probe.videoStream else { return "FFprobe did not find a picture track." }
         return "FFprobe found \(stream.codec_name ?? "an unknown codec"), \(stream.nb_frames ?? "unknown") frames, " +
@@ -441,15 +458,9 @@ public final class ResolvePreviewEncoder {
             guard proxy.height > 0, abs(Double(proxy.displayWidth) / Double(proxy.height) / aspect - 1) < 0.01 else {
                 throw ResolvePreviewError("The preview has different framing from the catalogued original.")
             }
-            func layout(_ result: FFProbeResult) -> [[String]] {
-                result.streams.filter { $0.codec_type == "audio" }.map {
-                    // MXF PCM often omits the label for a single mono channel; MOV supplies it.
-                    let declared = $0.channel_layout ?? "unknown"
-                    let layout = $0.channels == 1 && declared == "unknown" ? "mono" : declared
-                    return [String($0.channels ?? 0), layout, $0.sample_rate ?? "", $0.codec_name ?? ""]
-                }
+            guard Self.audioTrackLayouts(source) == Self.audioTrackLayouts(probe) else {
+                throw ResolvePreviewError("The source audio track layout was not preserved.")
             }
-            guard layout(source) == layout(probe) else { throw ResolvePreviewError("The source audio track layout was not preserved.") }
             if hasSourceHolds && !hasSpatialAudio, try !Self.audioPresentationMatches(original: input, output: url, tools: tools) {
                 throw ResolvePreviewError("The packaged preview changed the original audio timing or samples.", isClipSpecific: true)
             }

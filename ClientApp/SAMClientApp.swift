@@ -1,0 +1,87 @@
+import AppKit
+import SwiftUI
+
+@main struct SAMClientApp: App {
+    /// The studio app always opens SAM HOST Prime; only the host's own local workspace differs.
+    private let hostURL = Self.localOwnerSession() ?? PinnedHost.samPrime.workspace
+    @AppStorage("samClientAppearance") private var appearance: ClientAppearance = .system
+
+    private enum ClientAppearance: String, CaseIterable {
+        case system = "Follow System"
+        case light = "Light"
+        case dark = "Dark"
+
+        var colorScheme: ColorScheme? {
+            switch self {
+            case .system: nil
+            case .light: .light
+            case .dark: .dark
+            }
+        }
+    }
+
+    private static func localOwnerSession() -> URL? {
+        let arguments = CommandLine.arguments
+        guard let flag = arguments.firstIndex(of: "--sam-local-workspace"),
+              arguments.indices.contains(flag + 1) else { return nil }
+        let id = arguments[flag + 1]
+        guard let ticket = LocalWorkspaceTicket.open(id, flags: O_RDONLY, size: 1...2048) else { return nil }
+        defer { try? ticket.close() }
+        guard let data = try? ticket.readToEnd(), let url = URL(string: String(decoding: data, as: UTF8.self)),
+              url.scheme == "http", url.host == "localhost", url.port != nil, url.path == "/join",
+              url.user == nil, url.password == nil, url.fragment?.isEmpty == false else { return nil }
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("sam-workspace-" + id)
+        try? FileManager.default.removeItem(at: path)
+        return url
+    }
+    var body: some Scene {
+        WindowGroup("S.A.M.") {
+            SAMWorkspaceView(hostURL: hostURL)
+                .preferredColorScheme(appearance.colorScheme)
+                .frame(minWidth: 1000,minHeight: 640)
+        }
+        .defaultSize(width: 1440,height: 900)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    guard hostURL.scheme == "https" else {
+                        AppUpdates.show("Host update unavailable", detail: "Connect to your S.A.M. workspace over HTTPS and sign in with your verified account to get its installer.")
+                        return
+                    }
+                    NotificationCenter.default.post(name: .samDownloadHostUpdate, object: nil)
+                }
+            }
+            CommandGroup(after: .toolbar) {
+                Menu("Appearance") {
+                    Picker("Appearance", selection: $appearance) {
+                        ForEach(ClientAppearance.allCases, id: \.self) { value in
+                            Text(value.rawValue).tag(value)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                }
+            }
+            CommandGroup(replacing: .newItem) {
+                Button("Reload Workspace") { NotificationCenter.default.post(name: .samReloadWorkspace, object: nil) }
+                    .keyboardShortcut("r",modifiers:.command)
+            }
+        }
+    }
+}
+
+struct SAMWorkspaceView: View {
+    let hostURL: URL
+    @State private var problem: String?
+    var body: some View {
+        StudioWebView(url:hostURL,problem:$problem,offersHostUpdate:true)
+            .overlay(alignment:.bottom) {
+                if let problem {
+                    HStack {
+                        Text(problem).textSelection(.enabled)
+                        Button("Retry") { NotificationCenter.default.post(name:.samReloadWorkspace,object:nil) }
+                    }
+                    .padding().background(.regularMaterial)
+                }
+            }
+    }
+}

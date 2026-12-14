@@ -1,10 +1,11 @@
 import AppKit
-import StadaMAMCore
+import StradaMAMCore
 import SwiftUI
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
     @Environment(CutsModel.self) private var cuts
+    @Environment(RemoteSharingModel.self) private var remote
 
     var body: some View {
         @Bindable var model = model
@@ -29,6 +30,9 @@ struct ContentView: View {
         .searchable(text: $model.searchText, prompt: "Search names, speech, scenes, text and people")
         .toolbar {
             ToolbarItemGroup {
+                Button("Open S.A.M. in Browser") { Task { await remote.openStudioBrowser() } }
+                    .disabled(remote.openingBrowser)
+
                 Button { model.presentImportPanel() } label: {
                     Label("Import", systemImage: "square.and.arrow.down")
                 }
@@ -45,12 +49,14 @@ struct ContentView: View {
                     Label("Analyse", systemImage: "sparkles")
                 }
                 .help("Run every A.I. pass on the clips shown")
-                Menu {
-                    SendToEditorMenu()
-                } label: {
-                    Label("Send to Editor", systemImage: "paperplane.fill")
+                if !cuts.showsEditor {
+                    Menu {
+                        SendToEditorMenu()
+                    } label: {
+                        Label("Send to Editor", systemImage: "paperplane.fill")
+                    }
+                    .help("Send the clips shown in the library to an editor")
                 }
-                .help("Hand the clips shown, with markers and subclips, to Final Cut Pro, DaVinci Resolve or Premiere Pro")
                 Button { model.presentRecallPanel() } label: {
                     Label("Find Source", systemImage: "arrow.triangle.2.circlepath")
                 }
@@ -120,19 +126,14 @@ struct SidebarView: View {
                 ForEach(cuts.sequences) { sequence in
                     sequenceRow(sequence)
                 }
-                if cuts.sequences.isEmpty {
-                    Text("Mark in and out on a clip and add the range to a sequence.")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
+                Button {
+                    if let sequence = cuts.newSequence() { startRenaming(sequence) }
+                } label: {
+                    Label("New Rough Cut", systemImage: "plus")
                 }
+                .buttonStyle(.plain)
             } header: {
-                HStack {
-                    Text("Sequences")
-                    Spacer()
-                    Button { if let sequence = cuts.newSequence() { startRenaming(sequence) } } label: { Image(systemName: "plus") }
-                        .buttonStyle(.plain)
-                        .help("New sequence")
-                }
+                Text("Rough Cuts")
             }
             if model.volumes.count > 1 || model.volumes.first?.name != "This Mac" {
                 Section("Locations") {
@@ -165,7 +166,7 @@ struct SidebarView: View {
             }
             Button("Cancel", role: .cancel) { renaming = nil }
         }
-        .alert("Name Sequence", isPresented: Binding(get: { renamingSequence != nil }, set: { if !$0 { renamingSequence = nil } })) {
+        .alert("Name Rough Cut", isPresented: Binding(get: { renamingSequence != nil }, set: { if !$0 { renamingSequence = nil } })) {
             TextField("Name", text: $newName)
             Button("Save") {
                 if let sequence = renamingSequence { cuts.rename(sequence, to: newName) }
@@ -187,12 +188,12 @@ struct SidebarView: View {
         .badge(cuts.cutCounts[sequence.id] ?? 0)
         .listRowBackground(isOpen ? RoundedRectangle(cornerRadius: 6, style: .continuous)
             .fill(Color.accentColor.opacity(cuts.showsEditor ? 0.35 : 0.15)).padding(.horizontal, 10) : nil)
-        .help(isOpen ? "Open sequence: marked ranges are added here" : "Open this sequence")
+        .help(isOpen ? "Add clips to this rough cut" : "Open this rough cut")
         .contextMenu {
             Button("Rename…") { startRenaming(sequence) }
             Button("Duplicate") { cuts.duplicate(sequence) }
             Divider()
-            Button("Delete Sequence", role: .destructive) { cuts.delete(sequence) }
+            Button("Delete Rough Cut", role: .destructive) { cuts.delete(sequence) }
         }
     }
 
@@ -296,12 +297,14 @@ struct AssetActions: View {
     let asset: Asset
 
     var body: some View {
-        Menu("Generate Proxy") {
-            ForEach(ProxyPreset.allCases, id: \.self) { preset in
-                Button(preset.displayName) { model.makeProxy(for: asset, preset: preset) }
+        if asset.mediaKind == .video {
+            Menu("Generate Proxy") {
+                ForEach(ProxyPreset.allCases, id: \.self) { preset in
+                    Button(preset.displayName) { model.makeProxy(for: asset, preset: preset) }
+                }
             }
+            Button("Analyse with A.I.") { model.analyze(asset) }
         }
-        Button("Analyse with A.I.") { model.analyze(asset) }
         Menu("Add to Bin") {
             ForEach(model.bins.filter { !$0.isSmart }) { bin in
                 Button(bin.name) { model.add(asset, to: bin) }
@@ -486,11 +489,11 @@ struct SendToEditorMenu: View {
     var body: some View {
         ForEach(EditorTarget.allCases, id: \.self) { target in
             Menu(target.displayName) {
-                Button("Camera originals" + (target == .finalCutPro ? " with proxies attached" : "")) {
-                    model.sendToEditor(target, media: .sources)
-                }
-                Button("Proxies only (editor has no originals)") {
+                Button("Export Proxies with Source Links…") {
                     model.sendToEditor(target, media: .proxies)
+                }
+                Button("Export Camera Originals" + (target == .finalCutPro ? " with Proxies…" : "…")) {
+                    model.sendToEditor(target, media: .sources)
                 }
             }
         }

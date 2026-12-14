@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<BlackmagicDesign><Plugin>
+  <Id>com.stradaxr.resolve.ingest</Id>
+  <Name>StradaXR Ingest</Name>
+  <Version>1.1.0</Version>
+  <Description>Bring S.A.M. review marks and cuts into Resolve and connect verified proxies and camera originals.</Description>
+  <FilePath>main.js</FilePath>
+</Plugin></BlackmagicDesign>

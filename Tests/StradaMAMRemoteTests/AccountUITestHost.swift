@@ -1,0 +1,60 @@
+#if os(macOS)
+import CryptoKit
+import Foundation
+import Testing
+import StradaMAMCore
+@testable import StradaMAMRemote
+
+@Suite struct AccountUITestHost {
+    /// Opt-in loopback-only fixture. Never sends mail or opens production catalogues.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SAM_ACCOUNT_UI_FIXTURE"] != nil))
+    func serveIsolatedAccountPortal() async throws {
+        let status=URL(fileURLWithPath:try #require(ProcessInfo.processInfo.environment["SAM_ACCOUNT_UI_FIXTURE"]))
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent("sam-account-ui-"+UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        defer{try? FileManager.default.removeItem(at:root)}
+        let key=SymmetricKey(size:.bits256),catalog=try Catalog.inMemory()
+        let users=try HostAccountStore(path:root.appendingPathComponent("accounts.sqlite").path,key:key)
+        let grants=try GrantStore(),audit=try AuditLog(path:root.appendingPathComponent("audit.sqlite").path,key:key)
+        let api=RemoteAPI(catalog:catalog,grants:grants,proxyRoots:[root.path],delivery:.off,audit:audit)
+        api.projects=try StudioProjects(directory:root.appendingPathComponent("Projects"),studio:catalog)
+        let pkg=root.appendingPathComponent("client.pkg");try Data("QA installer fixture".utf8).write(to:pkg)
+        let outbox=root.appendingPathComponent("TEST-ONLY-OUTBOX.json")
+        api.accountService=HostAccountService(users:users,grants:grants,sender:{_,email,code in
+            try JSONEncoder().encode(["email":email,"code":code]).write(to:outbox,options:.atomic)
+        },installer:pkg,ownerEmail:"owner@example.test",publicURL:URL(string:"https://sam.example.test"),studioWideAccess:ProcessInfo.processInfo.environment["SAM_STUDIO_ACCOUNT_UI"] == "1")
+        api.requireAccountSignIn=true
+        let server=RemoteServer(api:api,port:0,loopbackOnly:true)
+        let port=try await server.start();defer{server.stop()}
+        var data:[String:String]=["url":"http://localhost:\(port)/","outbox":outbox.path,"stop":root.appendingPathComponent("STOP").path]
+        if ProcessInfo.processInfo.environment["SAM_PROJECT_INGEST_UI"] == "1", let registry = api.projects {
+            var code = ""
+            let setupTime = Date().addingTimeInterval(-120)
+            let challenge = try users.requestCode(name:"Test Owner",email:"owner@example.test",peer:"fixture",now:setupTime) { _,_,value in code=value }
+            let owner = try users.verify(challenge:challenge,code:code,now:setupTime)
+            try users.approve(owner.id)
+            if ProcessInfo.processInfo.environment["SAM_STUDIO_ACCOUNT_UI"] == "1" { try users.setPassword("fixture owner password",userID:owner.id) }
+            let project = try registry.create(name:"Ingest QA",customer:"")
+            try users.assignOwner(userID:owner.id,projectID:project.id)
+            let projectCatalog = try registry.catalog(project.id)
+            let clip = try projectCatalog.save(Asset(sourcePath:"/offline/review-fixture.mov", width:640, height:360, frameRate:.fps24, durationFrames:240))
+            if let movie = ProcessInfo.processInfo.environment["SAM_REVIEW_UI_PROXY"] {
+                let proxy = root.appendingPathComponent("review-fixture.mp4")
+                try FileManager.default.copyItem(at: URL(fileURLWithPath: movie), to: proxy)
+                try projectCatalog.save(ProxyRecord(assetID:clip.id,path:proxy.path,preset:.h264_720,status:.ready))
+            }
+            data["clip"] = clip.id
+            data["project"] = project.id
+            for surface in ["browser","desktop"] {
+                let login = try grants.invite(name:owner.name,accountID:owner.id)
+                data[surface] = "http://localhost:\(port)/?view=ingest&project=\(project.id)#" + login.token
+            }
+        }
+        try JSONEncoder().encode(data).write(to:status,options:.atomic)
+        let deadline=Date().addingTimeInterval(1800)
+        while Date()<deadline && !FileManager.default.fileExists(atPath:data["stop"]!) {
+            try await Task.sleep(nanoseconds:200_000_000)
+        }
+    }
+}
+#endif

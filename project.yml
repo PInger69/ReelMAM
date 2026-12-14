@@ -1,41 +1,49 @@
-# Generates StadaMAM.xcodeproj. Run `xcodegen generate` (brew install xcodegen), then open it.
-name: StadaMAM
+# Generates "StradaXR A.I. MAM.xcodeproj". Run `xcodegen generate` (brew install xcodegen), then open it.
+name: StradaXR A.I. MAM
 options:
-  bundleIdPrefix: com.stadaxr.mam
+  bundleIdPrefix: com.stradaxr.mam
   deploymentTarget:
     macOS: "14.0"
   createIntermediateGroups: true
 packages:
-  StadaMAMKit:
+  StradaXRKit:
     path: .
 targets:
-  StadaMAM:
+  StradaXR A.I. MAM:
     type: application
     platform: macOS
     sources:
       - App
+      - AppShared
+      - path: scripts/sam-catalog-recovery.py
+        buildPhase: resources
     dependencies:
-      - package: StadaMAMKit
-        product: StadaMAMCore
-      - package: StadaMAMKit
-        product: StadaMAMMedia
-      - package: StadaMAMKit
-        product: StadaMAMAI
-      - package: StadaMAMKit
-        product: StadaMAMRemote
+      - package: StradaXRKit
+        product: StradaMAMCore
+      - package: StradaXRKit
+        product: StradaMAMMedia
+      - package: StradaXRKit
+        product: StradaMAMAI
+      - package: StradaXRKit
+        product: StradaMAMRemote
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: StradaXR A.I. MAM
-        CFBundleName: StradaXR A.I. MAM
-        CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "1"
+        CFBundleDisplayName: S.A.M.
+        CFBundleName: S.A.M.
+        CFBundleIconFile: AppIcon
+        CFBundleShortVersionString: "0.3.0"
+        CFBundleVersion: "39"
         LSMinimumSystemVersion: "14.0"
         LSApplicationCategoryType: public.app-category.video
+        NSLocalNetworkUsageDescription: S.A.M. connects to the private ComfyUI worker you choose for visual search.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         NSSpeechRecognitionUsageDescription: StradaXR A.I. MAM transcribes the speech in your clips so you can search and caption them.
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.stadaxr.mam
+        PRODUCT_BUNDLE_IDENTIFIER: com.stradaxr.mam
+        PRODUCT_NAME: S.A.M
         SWIFT_VERSION: "5.0"
         ENABLE_HARDENED_RUNTIME: YES
         # Not sandboxed: the app reads media on any volume and runs FFmpeg.
@@ -44,3 +52,127 @@ targets:
         # Apple Silicon only.
         ARCHS: arm64
         EXCLUDED_ARCHS: x86_64
+  # Point it at a card or volume: clips not yet on storage are copied and checked, and every clip gets a proxy.
+  StradaXR Ingest:
+    type: application
+    platform: macOS
+    sources:
+      - IngestApp
+      - AppShared
+    dependencies:
+      - package: StradaXRKit
+        product: StradaMAMCore
+      - package: StradaXRKit
+        product: StradaMAMMedia
+    info:
+      path: IngestApp/Info.plist
+      properties:
+        CFBundleURLTypes:
+          - CFBundleURLName: com.stradaxr.sam.project-ingest
+            CFBundleURLSchemes: [stradaxr-ingest]
+        NSLocalNetworkUsageDescription: Connect StradaXR Ingest to the S.A.M. host for your project.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        CFBundleDisplayName: StradaXR Ingest
+        CFBundleName: StradaXR Ingest
+        CFBundleIconFile: AppIcon
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "2"
+        LSMinimumSystemVersion: "14.0"
+        LSApplicationCategoryType: public.app-category.video
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.stradaxr.mam.ingest
+        SWIFT_VERSION: "5.0"
+        ENABLE_HARDENED_RUNTIME: YES
+        # Not sandboxed: the app reads cards and writes to storage on any volume.
+        ENABLE_APP_SANDBOX: NO
+        CODE_SIGN_STYLE: Automatic
+        # Apple Silicon only.
+        ARCHS: arm64
+        EXCLUDED_ARCHS: x86_64
+
+  S.A.M. Client:
+    type: application
+    platform: macOS
+    sources:
+      - ClientApp
+      - path: AppShared/StudioWebView.swift
+      - path: AppShared/AppUpdates.swift
+    info:
+      path: ClientApp/Info.plist
+      properties:
+        CFBundleDisplayName: S.A.M.
+        CFBundleName: S.A.M.
+        CFBundleIconFile: AppIcon
+        CFBundleShortVersionString: "0.3.0"
+        CFBundleVersion: "3"
+        LSMinimumSystemVersion: "14.0"
+        LSApplicationCategoryType: public.app-category.video
+        NSLocalNetworkUsageDescription: Connect to the S.A.M. host you choose.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.stradaxr.sam.client
+        PRODUCT_NAME: S.A.M. Client
+        SWIFT_VERSION: "5.0"
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_APP_SANDBOX: NO
+        CODE_SIGN_STYLE: Automatic
+        ARCHS: arm64
+        EXCLUDED_ARCHS: x86_64
+
+  S.A.M. Review:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: ReviewApp
+        excludes:
+          - Info.plist
+      - Sources/StradaMAMRemote/WebApp.swift
+      - Sources/StradaMAMRemote/WorkspaceStyles.swift
+      - Sources/StradaMAMRemote/ProjectWeb.swift
+      - Sources/StradaMAMRemote/AccountWeb.swift
+      - Sources/StradaMAMRemote/ClipReviewWeb.swift
+      - Sources/StradaMAMRemote/PlaybackSupportWeb.swift
+      - Sources/StradaMAMRemote/FaceDetectionWeb.swift
+      - Sources/StradaMAMRemote/FaceReviewWeb.swift
+      - Sources/StradaMAMRemote/CastBinWeb.swift
+      - Sources/StradaMAMRemote/AudioMeterWeb.swift
+      - Sources/StradaMAMRemote/ProjectDialogueWeb.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.stradaxr.sam.review
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: ReviewApp/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: S.A.M. Review
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to the studio host you choose to review project footage.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: 2
+    scheme:
+      testTargets:
+        - S.A.M. Review UI Tests
+
+  S.A.M. Review UI Tests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - Tests/ReviewAppUITests
+    dependencies:
+      - target: S.A.M. Review
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.stradaxr.sam.review.uitests
+        TEST_TARGET_NAME: S.A.M. Review
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"

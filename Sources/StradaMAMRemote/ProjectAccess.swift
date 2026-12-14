@@ -246,6 +246,11 @@ extension RemoteAPI {
         case "previews":
             guard let root = project.managedPreviewRoot ?? proxyRoots.first else { throw ProjectError.folder }
             return json(["queued": try registry.previews.enqueue(project: project.id, assetID: q["asset"], root: root, registry: registry)])
+        case "sync-proxy-links":
+            guard let root = project.managedPreviewRoot else {
+                return .error(409, "Choose managed proxy storage in Project Settings before recording proxy links.")
+            }
+            return json(try ProxyLinks.sync(projectID: project.id, root: root, catalog: try registry.catalog(project.id)))
         case "cancel-proxies":
             return json(["cancelled": try registry.previews.cancelQueued(project: project.id)])
         case "generate-proxies":

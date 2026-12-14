@@ -10,6 +10,26 @@ import StradaMAMCore
 @testable import StradaMAMMedia
 @testable import StradaMAMRemote
 
+@Suite struct ProxyLinkTests {
+    @Test func aLinkRecordSitsBesideItsProxyAndReadsBackUnchanged() throws {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("sam-link-test-" + UUID().uuidString)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+        let proxy = folder.appendingPathComponent("BTU_A001_12020458_C001.mov").path
+        let link = ProxyLink(projectID: "3E2FFB33-2AFA-4730-8E5C-7D036035A819", assetID: UUID().uuidString,
+                             sourcePath: "/Volumes/SAM/BTU/12-02-2026/CAM01/BTU_A001_12020458_C001.braw",
+                             sourceFileName: "BTU_A001_12020458_C001.braw", sourceBytes: 731_000_000_000,
+                             sourceFingerprint: "fingerprint", sourceRevision: "sr1-abc", proxyFileName: "BTU_A001_12020458_C001.mov",
+                             preset: ProxyPreset.remoteHEVC.rawValue, colorManaged: true, width: 8224, height: 5376,
+                             durationFrames: 14064, startTimecode: "15:55:54:04", recorded: Date(timeIntervalSince1970: 1_797_000_000))
+        try link.write(besideProxy: proxy)
+        let url = ProxyLink.url(forProxy: proxy)
+        #expect(url.lastPathComponent == "BTU_A001_12020458_C001.mov.sam-link.json")
+        #expect(try ProxyLink.read(url) == link)
+    }
+}
+
 @Suite struct ResolvePreviewTests {
     @Test func resolveUsesVerifiedCameraAndContainerColorMetadata() throws {
         var asset = Asset(sourcePath: "/offline/Camera.mov")

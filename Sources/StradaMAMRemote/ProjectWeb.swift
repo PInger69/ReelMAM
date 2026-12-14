@@ -331,6 +331,7 @@ async function projectSettings() {
       if(endpoint==='previews')notice.textContent=result.queued ? result.queued+' queued for Resolve.' : 'No additional clips to queue.';
       if(result.savedTo)notice.textContent='Metadata backup saved to '+result.savedTo;
       if(endpoint==='generate-proxies')notice.textContent=result.queued ? result.queued+(result.queued===1?' clip':' clips')+' queued for Resolve, smallest picture first.' : 'No clips need a new proxy.';
+      if(endpoint==='sync-proxy-links')notice.textContent=result.written+' link records written · '+result.registered+' proxies registered from their records · '+result.current+' already current · '+result.skipped+' left alone (not verifiable).';
       if(endpoint==='cancel-proxies')notice.textContent=result.cancelled ? result.cancelled+(result.cancelled===1?' queued clip':' queued clips')+' cancelled. The clip rendering now will finish.' : 'No clips were waiting.';
       if(endpoint==='remove-folder')notice.textContent='Source folder removed. '+clipCountText(result.removedClips)+' removed from this project.';
       await refresh();
@@ -438,7 +439,7 @@ async function projectSettings() {
         h('small',{},'These paths are on the host Mac, not the computer running your browser.')),
       folderNotice,h('small',{},'Folders are added now; click Scan beside each source when ready. Scans include subfolders. Review results in Clips.')),
     h('section',{class:'project-card'},h('h2',{},'Proxies'),
-      h('div',{class:'row'},button('Generate Proxies','generate-proxies',()=>({all:'1'})),button('Cancel Queued','cancel-proxies',()=>({}))),
+      h('div',{class:'row'},button('Generate Proxies','generate-proxies',()=>({all:'1'})),button('Cancel Queued','cancel-proxies',()=>({})),button('Record and Rebuild Proxy Links','sync-proxy-links',()=>({}))),
       previewProgress,h('details',{},h('summary',{},'Clips that need attention'),previewFailures),
       h('small',{},'Resolve queues eligible video clips that need a proxy. Select clips in the Clips view to queue a subset.')),
     data.transcription?h('section',{class:'project-card'},h('h2',{},'Searchable dialogue'),dialogueProgress,

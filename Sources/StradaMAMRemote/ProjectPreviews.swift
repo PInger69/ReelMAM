@@ -271,6 +271,8 @@ private actor PreviewRunner {
                         throw ResolvePreviewError("The preview was written but could not supply a thumbnail. Check the file and retry.")
                     }
                     guard try catalog.publish(record, for: asset, poster: jpeg) else { throw ResolvePreviewError("The source changed before registration.") }
+                    // The link is written beside the proxy the moment it exists, so shared storage never lags the catalogue.
+                    ProxyLinks.record(projectID: job.projectID, asset: asset, proxy: record)
                     try queue.finish(job)
                     registry.queueTranscriptionForPublishedProxy(projectID: job.projectID, assetID: asset.id, catalog: catalog)
                     consecutiveFailures[job.projectID] = 0

@@ -308,6 +308,7 @@ async function projectSettings() {
     finally {projectName.disabled=false;updateRename();}
   }},h('label',{},'Project name',projectName),h('div',{class:'row'},rename,renameStatus));
   const count=h('span',{},clipCountText(data.clipCount)), previewProgress=h('p',{role:'status'}), previewFailures=h('div',{class:'preview-failures','aria-label':'Clips that need attention'});
+  const footageStatus=h('p',{role:'status'}), footageList=h('div',{'aria-label':'New footage'});
   const dialogueProgress=h('p',{role:'status'});
   const previewPath=h('input',{placeholder:'/Volumes/…','aria-label':'Project managed proxy folder'}),storage=h('p'),backupNote=h('small');
   const paths=h('textarea',{rows:4,placeholder:'/Volumes/Media/Camera A\n/Volumes/Media/Camera B','aria-label':'Source folder paths on the studio host, one per line',spellcheck:'false'});
@@ -398,6 +399,9 @@ async function projectSettings() {
     previewProgress.textContent=jobs.queued+' queued · '+jobs.running+' rendering · '+jobs.ready+' completed'+
       (jobs.recovered?' · '+jobs.recovered+' recovered from complete copies':'')+' · '+jobs.failed+' need attention'+(jobs.detail?' · '+jobs.detail:'');
     previewFailures.replaceChildren(...(jobs.failures || []).map(f=>h('p',{class:'dim'},f.name+' · '+f.detail)));
+    const footage=s.newFootage || {today:[],yesterday:[]};
+    footageStatus.textContent=footage.watching ? 'Watching '+footage.watching+' every hour · '+footage.today.length+' new today · '+footage.yesterday.length+' new yesterday'+(footage.checked?' · last checked '+new Date(footage.checked).toLocaleString():' · first check runs a few minutes after S.A.M. opens') : 'Add source folders from one project folder on a shared volume to watch for new footage.';
+    footageList.replaceChildren(...footage.today.map(f=>h('p',{class:'dim'},'Today · '+f.path)),...footage.yesterday.map(f=>h('p',{class:'dim'},'Yesterday · '+f.path)));
     const dialogue=s.transcription;
     if(dialogue) {
       const fields=[['queued','queued'],['running','transcribing'],['completed','searchable'],['partial','partially transcribed'],
@@ -438,6 +442,10 @@ async function projectSettings() {
         h('label',{},'Host folder paths — one per line',paths),addPaths,
         h('small',{},'These paths are on the host Mac, not the computer running your browser.')),
       folderNotice,h('small',{},'Folders are added now; click Scan beside each source when ready. Scans include subfolders. Review results in Clips.')),
+    h('section',{class:'project-card'},h('h2',{},'New footage'),
+      h('div',{class:'row'},button('Check Now','check-new-footage',()=>({}))),footageStatus,
+      h('details',{},h('summary',{},'New files, today and yesterday'),footageList),
+      h('small',{},'New media is catalogued and its proxies are queued automatically once a file has been unchanged for 15 minutes.')),
     h('section',{class:'project-card'},h('h2',{},'Proxies'),
       h('div',{class:'row'},button('Generate Proxies','generate-proxies',()=>({all:'1'})),button('Cancel Queued','cancel-proxies',()=>({})),button('Record and Rebuild Proxy Links','sync-proxy-links',()=>({}))),
       previewProgress,h('details',{},h('summary',{},'Clips that need attention'),previewFailures),

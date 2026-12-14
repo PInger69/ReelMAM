@@ -134,6 +134,7 @@ extension RemoteAPI {
         let sources: [ProjectSource]
         let members: [Member]
         let previews: PreviewProgress
+        let newFootage: NewFootageReport
         let transcription: ProjectTranscription.Progress
         let clipCount: Int
         let metadataFolder, proxyFolder: String
@@ -176,6 +177,7 @@ extension RemoteAPI {
             let recoveredIDs = try projectCatalog.activeRecoveredClipIDs()
             return json(Settings(recovery: recovery, project: project, sources: try registry.sources(project.id), members: members,
                                  previews: try registry.previews.status(project.id, excludingRecovered: recoveredIDs),
+                                 newFootage: NewFootageWatch.start(registry).report(projectID: project.id, sources: try registry.sources(project.id).map(\.path)),
                                  transcription: try registry.transcription.status(projectID: project.id),
                                  clipCount: try projectCatalog.browseableAssetCount(),
                                  metadataFolder: registry.directory.path, proxyFolder: project.managedPreviewRoot ?? proxyRoots.first ?? "",
@@ -246,6 +248,9 @@ extension RemoteAPI {
         case "previews":
             guard let root = project.managedPreviewRoot ?? proxyRoots.first else { throw ProjectError.folder }
             return json(["queued": try registry.previews.enqueue(project: project.id, assetID: q["asset"], root: root, registry: registry)])
+        case "check-new-footage":
+            NewFootageWatch.start(registry).check(registry)
+            return json(["checked": true])
         case "sync-proxy-links":
             guard let root = project.managedPreviewRoot else {
                 return .error(409, "Choose managed proxy storage in Project Settings before recording proxy links.")

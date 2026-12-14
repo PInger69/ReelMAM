@@ -188,6 +188,8 @@ final class StudioProjects: @unchecked Sendable {
             NSLog("S.A.M. could not build folder bins: %@", error.localizedDescription)
         }
         try resumeScans()
+        // Hourly: catalogue and proxy media copied into the projects' folders since the last look.
+        NewFootageWatch.start(self)
         if automaticTranscription {
             Task.detached(priority: .utility) { [self] in
                 do {

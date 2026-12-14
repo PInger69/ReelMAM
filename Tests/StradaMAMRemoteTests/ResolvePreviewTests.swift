@@ -402,3 +402,15 @@ import StradaMAMCore
     }
 }
 #endif
+
+@Suite struct NewFootageWatchTests {
+    @Test func theWatchRootIsTheProjectFolderAndNeverAWholeVolume() {
+        #expect(NewFootageWatch.watchRoot(for: ["/Volumes/SAM/BTU/11-04-2026/CAM01", "/Volumes/SAM/BTU/iPhones/CAM IVAN",
+                                                "/Volumes/SAM/BTU/11-04-2026/CAM02/Batch-11-17-26"]) == "/Volumes/SAM/BTU")
+        #expect(NewFootageWatch.watchRoot(for: ["/Volumes/SAM/BTU/11-04-2026/CAM01"]) == "/Volumes/SAM/BTU/11-04-2026/CAM01")
+        #expect(NewFootageWatch.watchRoot(for: ["/Volumes/SAM/BTU/CAM01", "/Volumes/SAM/Other/CAM01"]) == nil)
+        #expect(NewFootageWatch.watchRoot(for: ["/Volumes/SAM/BTU", "/Volumes/XR/Accelerant"]) == nil)
+        #expect(NewFootageWatch.watchRoot(for: ["/Users/sam/Movies/Clips"]) == nil)
+        #expect(NewFootageWatch.watchRoot(for: []) == nil)
+    }
+}

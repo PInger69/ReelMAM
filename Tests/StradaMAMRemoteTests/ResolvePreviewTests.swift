@@ -32,6 +32,12 @@ import StradaMAMCore
         #expect(try ResolvePreviewEncoder.inputColorSetting(for: asset, probe: probe()) == "apple-log-2")
         asset.formatName = "Sony X-OCN XT"
         #expect(try ResolvePreviewEncoder.inputColorSetting(for: asset, probe: probe()) == "camera-raw")
+        // Blackmagic RAW is camera RAW too, by catalogued format or by extension, so its proxy is Rec.709 like X-OCN's.
+        var blackmagic = Asset(sourcePath: "/Volumes/SAM/BTU/12-02-2026/CAM01/BTU_A001_12020458_C001.braw")
+        #expect(try ResolvePreviewEncoder.inputColorSetting(for: blackmagic, probe: probe()) == "camera-raw")
+        blackmagic = Asset(sourcePath: "/offline/Camera.mov")
+        blackmagic.formatName = "Blackmagic RAW"
+        #expect(try ResolvePreviewEncoder.inputColorSetting(for: blackmagic, probe: probe()) == "camera-raw")
     }
 
     @Test func proResRAWUsesNominalClockAndExactSamplesWithNativeMetadata() throws {
@@ -115,7 +121,7 @@ import StradaMAMCore
                     "-movflags","use_metadata_tags",output.path])
         let encoder = ResolvePreviewEncoder()
         #expect(throws: ResolvePreviewError.self) {
-            _ = try encoder.make(for: asset, managedRoot: managed, tools: tools, readMountedMOV: true)
+            _ = try encoder.make(for: asset, managedRoot: managed, tools: tools, readInPlace: true)
         }
         let proxy = try encoder.make(for: asset, managedRoot: managed, tools: tools)
         #expect(proxy.path == output.path)
@@ -203,7 +209,7 @@ import StradaMAMCore
         let selected = clip("Selected"), sibling = clip("Sibling"), ready = clip("Ready")
         func record(_ asset: Asset, projectID: String, state: String) throws {
             try ledger.write { db in
-                try db.execute(sql: "INSERT INTO previewJob VALUES (?,?,?,?,?,?)",
+                try db.execute(sql: "INSERT INTO previewJob(projectID,assetID,revision,root,state,detail) VALUES (?,?,?,?,?,?)",
                                arguments: [projectID,asset.id,"previous-revision",managed.path,state,"previous detail"])
             }
         }

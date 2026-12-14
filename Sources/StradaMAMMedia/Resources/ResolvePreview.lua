@@ -28,9 +28,24 @@ local function render()
     requireResult(app, "Resolve is unavailable. Check the studio installation and local scripting access.")
     pm = requireResult(app:GetProjectManager(), "Resolve's project library is unavailable.")
     local current = pm:GetCurrentProject()
+    if current and tostring(current:GetName()):match("^S%.A%.M%. Preview %x%x%x%x%x%x%x%x%-%x%x%x%x%-") then
+        -- A render project left open by an earlier S.A.M. run that quit before its own clean-up.
+        -- It is ours by name, so stop its render and remove it; an operator's project never has this name.
+        local stale = tostring(current:GetName())
+        if current:IsRenderingInProgress() then current:StopRendering() end
+        for i = 1, 30 do
+            if not current:IsRenderingInProgress() then break end
+            bmd.wait(1)
+        end
+        pm:SaveProject()
+        if pm:CloseProject(current) then pm:DeleteProject(stale) end
+        current = pm:GetCurrentProject()
+    end
     if current then
         local currentName = tostring(current:GetName())
+        -- Resolve names an unsaved project "Untitled Project" or "New Project" depending on its version.
         local untitled = currentName == "Untitled Project" or currentName:match("^Untitled Project %d%d%d%d%-%d%d%-%d%d_%d%d%d%d%d%d$")
+            or currentName == "New Project" or currentName:match("^New Project %d+$")
         local pool = current:GetMediaPool()
         requireResult(current:IsRenderingInProgress() == false, "Resolve is rendering in the current project. Wait for it to finish before retrying.")
         requireResult(untitled and current:GetTimelineCount() == 0 and pool and folderIsEmpty(pool:GetRootFolder()),

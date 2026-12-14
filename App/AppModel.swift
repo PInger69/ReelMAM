@@ -210,7 +210,14 @@ final class AppModel {
             worker.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
             worker.arguments = [helper.path, "watch", "--pid", String(ProcessInfo.processInfo.processIdentifier)]
             worker.qualityOfService = .utility
-            do { try worker.run() }
+            do {
+                try worker.run()
+                // The watcher only stops by itself once this app's process is gone; stop it when S.A.M. quits.
+                let watcher = worker.processIdentifier
+                _ = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+                    kill(watcher, SIGTERM)
+                }
+            }
             catch { startupProblem = "NEXIS catalogue recovery could not start. " + error.localizedDescription }
         }
         // Apple's frameworks do the work; FFmpeg is used only if it happens to be installed,

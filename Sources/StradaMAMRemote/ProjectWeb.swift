@@ -307,7 +307,7 @@ async function projectSettings() {
     }catch(err){renameStatus.textContent=err.message;}
     finally {projectName.disabled=false;updateRename();}
   }},h('label',{},'Project name',projectName),h('div',{class:'row'},rename,renameStatus));
-  const count=h('span',{},clipCountText(data.clipCount)), previewProgress=h('p',{role:'status'});
+  const count=h('span',{},clipCountText(data.clipCount)), previewProgress=h('p',{role:'status'}), previewFailures=h('div',{class:'preview-failures','aria-label':'Clips that need attention'});
   const dialogueProgress=h('p',{role:'status'});
   const previewPath=h('input',{placeholder:'/Volumes/…','aria-label':'Project managed proxy folder'}),storage=h('p'),backupNote=h('small');
   const paths=h('textarea',{rows:4,placeholder:'/Volumes/Media/Camera A\n/Volumes/Media/Camera B','aria-label':'Source folder paths on the studio host, one per line',spellcheck:'false'});
@@ -330,6 +330,8 @@ async function projectSettings() {
       if(result.link){link.value=result.link;link.hidden=false;link.focus();link.select();notice.textContent='Copy this private invitation and share it with '+name.value+'.';name.value='';}
       if(endpoint==='previews')notice.textContent=result.queued ? result.queued+' queued for Resolve.' : 'No additional clips to queue.';
       if(result.savedTo)notice.textContent='Metadata backup saved to '+result.savedTo;
+      if(endpoint==='generate-proxies')notice.textContent=result.queued ? result.queued+(result.queued===1?' clip':' clips')+' queued for Resolve, smallest picture first.' : 'No clips need a new proxy.';
+      if(endpoint==='cancel-proxies')notice.textContent=result.cancelled ? result.cancelled+(result.cancelled===1?' queued clip':' queued clips')+' cancelled. The clip rendering now will finish.' : 'No clips were waiting.';
       if(endpoint==='remove-folder')notice.textContent='Source folder removed. '+clipCountText(result.removedClips)+' removed from this project.';
       await refresh();
     }catch(err){notice.textContent=err.message;if(endpoint==='original-sharing')await refresh().catch(()=>{});}finally{button.disabled=false;busy=false;}
@@ -394,6 +396,7 @@ async function projectSettings() {
     const jobs=s.previews;
     previewProgress.textContent=jobs.queued+' queued · '+jobs.running+' rendering · '+jobs.ready+' completed'+
       (jobs.recovered?' · '+jobs.recovered+' recovered from complete copies':'')+' · '+jobs.failed+' need attention'+(jobs.detail?' · '+jobs.detail:'');
+    previewFailures.replaceChildren(...(jobs.failures || []).map(f=>h('p',{class:'dim'},f.name+' · '+f.detail)));
     const dialogue=s.transcription;
     if(dialogue) {
       const fields=[['queued','queued'],['running','transcribing'],['completed','searchable'],['partial','partially transcribed'],
@@ -435,7 +438,8 @@ async function projectSettings() {
         h('small',{},'These paths are on the host Mac, not the computer running your browser.')),
       folderNotice,h('small',{},'Folders are added now; click Scan beside each source when ready. Scans include subfolders. Review results in Clips.')),
     h('section',{class:'project-card'},h('h2',{},'Proxies'),
-      button('Generate Proxies','generate-proxies',()=>({all:'1'})),previewProgress,
+      h('div',{class:'row'},button('Generate Proxies','generate-proxies',()=>({all:'1'})),button('Cancel Queued','cancel-proxies',()=>({}))),
+      previewProgress,h('details',{},h('summary',{},'Clips that need attention'),previewFailures),
       h('small',{},'Resolve queues eligible video clips that need a proxy. Select clips in the Clips view to queue a subset.')),
     data.transcription?h('section',{class:'project-card'},h('h2',{},'Searchable dialogue'),dialogueProgress,
       h('small',{},'S.A.M. transcribes audio from verified proxies on SAM HOST.')):null,

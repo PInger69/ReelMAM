@@ -5,8 +5,11 @@ import StradaMAMCore
 import StradaMAMMedia
 
 struct PreviewProgress: Encodable {
+    struct Failure: Encodable { let name, detail: String }
     var queued = 0, running = 0, ready = 0, failed = 0, recovered = 0
     var detail: String?
+    /// Each clip that needs attention with its own reason, so one message never stands in for all of them.
+    var failures: [Failure] = []
 }
 
 private struct PreviewJob: FetchableRecord, Decodable {
@@ -38,6 +41,12 @@ final class ProjectPreviews: @unchecked Sendable {
                 CREATE INDEX IF NOT EXISTS previewJobState ON previewJob(state);
                 UPDATE previewJob SET state='queued', detail=NULL WHERE state='running';
                 """)
+            // Added after the first release of the ledger: render order and the clip's name for failure reports.
+            let columns = Set(try db.columns(in: "previewJob").map(\.name))
+            if !columns.contains("priority") {
+                try db.execute(sql: "ALTER TABLE previewJob ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
+            }
+            if !columns.contains("name") { try db.execute(sql: "ALTER TABLE previewJob ADD COLUMN name TEXT") }
         }
     }
 
@@ -70,6 +79,17 @@ final class ProjectPreviews: @unchecked Sendable {
                 """, arguments: [id])
             while let row = try details.next() {
                 if !excludingRecovered.contains(row["assetID"]) { s.detail = row["detail"]; break }
+            }
+            let failed = try Row.fetchAll(db, sql: """
+                SELECT assetID,name,detail FROM previewJob WHERE projectID=? AND state='failed' AND detail IS NOT NULL
+                ORDER BY (detail LIKE 'Batch paused%') ASC, name, assetID LIMIT 200
+                """, arguments: [id])
+            for row in failed {
+                let assetID: String = row["assetID"]
+                if excludingRecovered.contains(assetID) { continue }
+                let name: String? = row["name"]
+                let detail: String = row["detail"]
+                s.failures.append(PreviewProgress.Failure(name: name ?? assetID, detail: detail))
             }
             return s
         }
@@ -122,8 +142,11 @@ final class ProjectPreviews: @unchecked Sendable {
             guard asset.mediaKind == .video else { return false }
             if projectVideos != nil, asset.fingerprint == nil || asset.durationFrames <= 0 || asset.width <= 0 || asset.height <= 0 { return false }
             if !includeMountedMOV, assetID == nil, let daily = dailies[asset.id], FileManager.default.isReadableFile(atPath: daily) { return false }
+            // A camera RAW proxy made before colour management is out of date and is made again in Rec.709.
+            let needsManagedColor = ResolvePreviewEncoder.isCameraRAW(asset)
             return try !catalog.proxies(forAsset: asset.id).contains {
                 $0.status == .ready && $0.mismatch == nil && $0.path.hasPrefix(prefix) &&
+                (!needsManagedColor || ResolvePreviewEncoder.hasEditorialColorProfile(path: $0.path)) &&
                 FileManager.default.isReadableFile(atPath: $0.path)
             }
         }
@@ -135,16 +158,25 @@ final class ProjectPreviews: @unchecked Sendable {
             for asset in eligible {
                 guard roots.contains(where: { asset.sourcePath.hasPrefix($0) }), let revision = asset.editorSourceRevision else { continue }
                 try db.execute(sql: """
-                    INSERT INTO previewJob(projectID,assetID,revision,root,state) VALUES(?,?,?,?,'queued')
-                    ON CONFLICT(projectID,assetID) DO UPDATE SET revision=excluded.revision,root=excluded.root,state='queued',detail=NULL
+                    INSERT INTO previewJob(projectID,assetID,revision,root,state,priority,name) VALUES(?,?,?,?,'queued',?,?)
+                    ON CONFLICT(projectID,assetID) DO UPDATE SET revision=excluded.revision,root=excluded.root,state='queued',detail=NULL,
+                        priority=excluded.priority,name=excluded.name
                     WHERE previewJob.state NOT IN ('queued','running')
-                    """, arguments: [id,asset.id,revision,rootURL.path])
+                    """, arguments: [id,asset.id,revision,rootURL.path,Int64(asset.width) * Int64(asset.height),asset.fileName])
                 count += db.changesCount
             }
             return count
         }
         if count > 0 { resume(registry: registry) }
         return count
+    }
+
+    /// Removes this project's clips that are waiting to render. The clip that is rendering now finishes.
+    func cancelQueued(project id: String) throws -> Int {
+        try db.write { db in
+            try db.execute(sql: "DELETE FROM previewJob WHERE projectID=? AND state='queued'", arguments: [id])
+            return db.changesCount
+        }
     }
 
     static func queueFailedRetries(_ db: Database, projectID: String, root: String, clips: [Asset], retry: FailedRetry) throws -> Int {
@@ -184,7 +216,7 @@ final class ProjectPreviews: @unchecked Sendable {
 
     fileprivate func claim() throws -> PreviewJob? {
         try db.write { db in
-            guard let job = try PreviewJob.fetchOne(db, sql: "SELECT * FROM previewJob WHERE state='queued' AND NOT EXISTS (SELECT 1 FROM source s WHERE s.projectID=previewJob.projectID AND s.status='Removing') ORDER BY rowid LIMIT 1") else { return nil }
+            guard let job = try PreviewJob.fetchOne(db, sql: "SELECT * FROM previewJob WHERE state='queued' AND NOT EXISTS (SELECT 1 FROM source s WHERE s.projectID=previewJob.projectID AND s.status='Removing') ORDER BY priority, rowid LIMIT 1") else { return nil }
             try db.execute(sql: "UPDATE previewJob SET state='running',detail=? WHERE projectID=? AND assetID=?",
                            arguments: ["Rendering in Resolve",job.projectID,job.assetID])
             return job
@@ -227,13 +259,11 @@ private actor PreviewRunner {
                         throw ResolvePreviewError("The selected original has changed. Scan the source folder and retry.", isClipSpecific: true)
                     }
                     guard let tools = FFmpegTools.locate() else { throw MediaError.ffmpegNotFound }
-                    let mountedMOV = asset.sourcePath.hasPrefix("/Volumes/SAM/") &&
-                        URL(fileURLWithPath: asset.sourcePath).pathExtension.lowercased() == "mov" &&
-                        job.root.hasPrefix("/Volumes/SAM_CACHE/")
+                    let inPlace = ResolvePreviewEncoder.readsInPlace(sourcePath: asset.sourcePath, managedRoot: job.root)
                     let conform = try catalog.managedConformMedia(forAssetID: asset.id)
                     let record = try await Task.detached(priority: .utility) {
                         try encoder.make(for: asset, managedRoot: URL(fileURLWithPath: job.root), tools: tools,
-                                         readMountedMOV: mountedMOV, conform: conform) { queue.progress(job, $0) }
+                                         readInPlace: inPlace, conform: conform) { queue.progress(job, $0) }
                     }.value
                     let library = MediaLibrary(catalog: catalog, tools: tools, storageRoot: job.root, pipelines: [.software])
                     let input = Asset(sourcePath: record.path, frameRate: asset.frameRate, durationFrames: asset.durationFrames)

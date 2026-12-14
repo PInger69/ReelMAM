@@ -32,8 +32,34 @@ public final class ResolvePreviewEncoder {
                                                              revision: revision + "-" + colorProfile))
     }
 
+    /// Camera RAW that Resolve decodes with its own RAW decoder, by catalogued format or by extension.
+    /// The same list decides the colour route and whether an existing proxy is current.
+    public static func isCameraRAW(_ asset: Asset) -> Bool {
+        asset.formatName.hasPrefix("Sony X-OCN") || asset.formatName.hasPrefix("Blackmagic RAW") ||
+            URL(fileURLWithPath: asset.sourcePath).pathExtension.lowercased() == "braw"
+    }
+
+    /// Whether a managed proxy at this path was rendered through colour management to Rec.709.
+    public static func hasEditorialColorProfile(path: String) -> Bool {
+        URL(fileURLWithPath: path).pathComponents.contains { $0.hasSuffix("-" + editorialColorProfile) }
+    }
+
+    /// Removes working folders that an earlier run left behind when it quit before its own clean-up.
+    /// Only names this encoder generates (prefix plus a UUID) are touched, and only when older than `minimumAge`.
+    static func removeAbandonedWork(in parent: URL, prefix: String, minimumAge: TimeInterval) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: parent.path)) ?? [] where name.hasPrefix(prefix) {
+            guard UUID(uuidString: String(name.dropFirst(prefix.count))) != nil else { continue }
+            let url = parent.appendingPathComponent(name)
+            let modified = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
+            guard let modified, Date().timeIntervalSince(modified) >= minimumAge else { continue }
+            try? fm.removeItem(at: url)
+        }
+    }
+
     package static func inputColorSetting(for asset: Asset, probe: FFProbeResult) throws -> String {
-        if asset.formatName.hasPrefix("Sony X-OCN") || probe.videoStream?.codec_name == "prores_raw"
+        // Every camera RAW format takes the same route: Resolve's own RAW decoder under colour management, out to Rec.709.
+        if isCameraRAW(asset) || probe.videoStream?.codec_name == "prores_raw"
             || ["aprn", "aprh"].contains(probe.videoStream?.codec_tag_string ?? "") {
             return "camera-raw"
         }
@@ -263,6 +289,15 @@ public final class ResolvePreviewEncoder {
             before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec && before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec
     }
 
+    /// Whether an original is rendered from where it sits instead of from an SSD working copy.
+    /// The answer depends only on location: an original on the NEXIS SAM workspace whose proxy goes to SAM_CACHE is
+    /// read in place, whatever its format (MOV, Blackmagic RAW, Sony X-OCN). Anything else is staged on the worker SSD.
+    /// `make` still confirms both paths are the real ATMOS mounts before it reads.
+    public static func readsInPlace(sourcePath: String, managedRoot: String) -> Bool {
+        sourcePath.hasPrefix("/Volumes/SAM/") &&
+            (managedRoot == "/Volumes/SAM_CACHE" || managedRoot.hasPrefix("/Volumes/SAM_CACHE/"))
+    }
+
     private func matchesNEXISMount(_ name: String) -> Bool {
         let path = "/Volumes/" + name
         var mount = statfs()
@@ -273,7 +308,7 @@ public final class ResolvePreviewEncoder {
             withUnsafeBytes(of: mount.f_mntfromname, value) == "ATMOS:" + name
     }
 
-    // RAW decoding uses a private, independently verified SSD copy.
+    // An original that is not on the NEXIS SAM workspace is rendered from a private, independently verified SSD copy.
     private func stageSource(_ url: URL, to copy: URL, expectedBytes: Int64) throws {
         let input = try openCameraFile(url)
         defer { try? input.close() }
@@ -312,7 +347,7 @@ public final class ResolvePreviewEncoder {
         try fm.setAttributes([.posixPermissions: 0o400], ofItemAtPath: copy.path)
     }
 
-    public func make(for asset: Asset, managedRoot: URL, tools: FFmpegTools, readMountedMOV: Bool = false,
+    public func make(for asset: Asset, managedRoot: URL, tools: FFmpegTools, readInPlace: Bool = false,
                      conform: ManagedConformMedia? = nil,
                      progress: (String) -> Void = { _ in }) throws -> ProxyRecord {
         guard let revision = asset.editorSourceRevision, let fingerprint = asset.fingerprint,
@@ -331,18 +366,18 @@ public final class ResolvePreviewEncoder {
             throw ResolvePreviewError("The managed proxy volume is offline.")
         }
         let raw = asset.formatName.hasPrefix("Sony X-OCN")
-        if readMountedMOV {
-            guard !raw, originalURL.pathExtension.lowercased() == "mov", originalURL.path.hasPrefix("/Volumes/SAM/"),
-                  matchesNEXISMount("SAM"), matchesNEXISMount("SAM_CACHE"),
-                  root.path == "/Volumes/SAM_CACHE" || root.path.hasPrefix("/Volumes/SAM_CACHE/") else {
-                throw ResolvePreviewError("Reading a mounted MOV requires the NEXIS SAM source and SAM_CACHE output volumes.")
+        // One rule for every format: where the original lives decides how it is read, never its codec or extension.
+        if readInPlace {
+            guard Self.readsInPlace(sourcePath: originalURL.path, managedRoot: root.path),
+                  matchesNEXISMount("SAM"), matchesNEXISMount("SAM_CACHE") else {
+                throw ResolvePreviewError("Reading an original in place requires the NEXIS SAM source and SAM_CACHE output volumes.")
             }
         }
         let conformURL = try conform?.verifiedURL(for: asset)
         let conformStatus: stat?
         if let conform, let conformURL {
             let conformRoot = root.deletingLastPathComponent().appendingPathComponent("Conform Media").path
-            guard readMountedMOV, conformURL.deletingLastPathComponent().path == conformRoot + "/" + conform.sha256,
+            guard readInPlace, conformURL.deletingLastPathComponent().path == conformRoot + "/" + conform.sha256,
                   let conformBytes = SourceFingerprint.size(of: conform.fingerprint) else {
                 throw ManagedConformError.invalid
             }
@@ -352,7 +387,7 @@ public final class ResolvePreviewEncoder {
         }
         let before = try fileStatus(originalURL, expectedBytes: asset.fileSize)
         func verifyOriginal() throws {
-            guard !readMountedMOV || (matchesNEXISMount("SAM") && matchesNEXISMount("SAM_CACHE")) else {
+            guard !readInPlace || (matchesNEXISMount("SAM") && matchesNEXISMount("SAM_CACHE")) else {
                 throw ResolvePreviewError("The NEXIS source or proxy workspace changed during this job.")
             }
             guard SourceFingerprint.compute(path: originalURL.path) == fingerprint,
@@ -368,7 +403,9 @@ public final class ResolvePreviewEncoder {
         }
         try verifyOriginal()
         let scratch = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("sam-original-" + UUID().uuidString)
-        if !readMountedMOV || conformURL != nil {
+        // Six hours keeps this clear of any render another process on this Mac may still be running.
+        Self.removeAbandonedWork(in: scratch.deletingLastPathComponent(), prefix: "sam-original-", minimumAge: 6 * 3600)
+        if !readInPlace || conformURL != nil {
             let capacity = try fm.attributesOfFileSystem(forPath: scratch.deletingLastPathComponent().path)[.systemFreeSize] as? NSNumber
             let stagedBytes = conformStatus.map { Int64($0.st_size) } ?? asset.fileSize
             guard (capacity?.int64Value ?? 0) - stagedBytes > 256 * 1024 * 1024 else {
@@ -377,10 +414,10 @@ public final class ResolvePreviewEncoder {
         }
         try fm.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? fm.removeItem(at: scratch) }
-        let input = conformURL ?? (readMountedMOV ? originalURL : scratch.appendingPathComponent(originalURL.lastPathComponent))
+        let input = conformURL ?? (readInPlace ? originalURL : scratch.appendingPathComponent(originalURL.lastPathComponent))
         if conformURL != nil {
             progress("Reading the verified full-resolution conform copy in place")
-        } else if readMountedMOV {
+        } else if readInPlace {
             progress("Reading the verified NEXIS original in place")
         } else {
             progress("Copying and verifying the original on the worker SSD")
@@ -469,6 +506,8 @@ public final class ResolvePreviewEncoder {
             }
         }
         if !fm.fileExists(atPath: output.path) {
+            // This folder belongs to one clip revision and one host renders it at a time, so older staging is abandoned.
+            Self.removeAbandonedWork(in: folder, prefix: ".sam-", minimumAge: 600)
             let staging = folder.appendingPathComponent(".sam-" + UUID().uuidString, isDirectory: true)
             try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             defer { try? fm.removeItem(at: staging) }

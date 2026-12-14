@@ -680,12 +680,13 @@ final class StudioProjects: @unchecked Sendable {
         } catch ProjectError.folder {
             source.status = Self.waitingForSource
         }
-        try saveProgress()
         if source.scanPhase == nil {
-            // The folders on disk become the project's folder bins.
+            // The folders on disk become the project's folder bins, before the scan is reported
+            // finished, so anyone who sees "Complete" also sees the folders.
             do { try target.syncFolderBins(root: source.path) }
             catch { NSLog("S.A.M. could not update folder bins for %@: %@", source.path, error.localizedDescription) }
         }
+        try saveProgress()
         if automaticTranscription, source.scanPhase == nil {
             do {
                 try transcription.enqueue(projectID: source.projectID, catalog: target, sourceRoots: [source.path])

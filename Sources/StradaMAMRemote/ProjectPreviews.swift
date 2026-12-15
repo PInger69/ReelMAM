@@ -171,6 +171,16 @@ final class ProjectPreviews: @unchecked Sendable {
         return count
     }
 
+    /// How many of these clips are already waiting or rendering, so the page can say so instead of "nothing to do".
+    func pendingCount(project id: String, assetIDs: [String]) throws -> Int {
+        guard !assetIDs.isEmpty else { return 0 }
+        let wanted = Set(assetIDs)
+        return try db.read { db in
+            try String.fetchAll(db, sql: "SELECT assetID FROM previewJob WHERE projectID=? AND state IN ('queued','running')",
+                                arguments: [id]).filter { wanted.contains($0) }.count
+        }
+    }
+
     /// Removes this project's clips that are waiting to render. The clip that is rendering now finishes.
     func cancelQueued(project id: String) throws -> Int {
         try db.write { db in
@@ -212,6 +222,25 @@ final class ProjectPreviews: @unchecked Sendable {
             }
         }
         return clips.count
+    }
+
+    /// One line per finished clip in ~/Library/Logs/S.A.M/proxy-queue.log, so the run can be followed
+    /// (and its completion noticed) without opening the app.
+    fileprivate func logStatus(_ projectID: String, clip: String, error: String?) {
+        guard let counts = try? status(projectID) else { return }
+        let fields = [ISO8601DateFormatter().string(from: Date()), projectID, "queued=\(counts.queued)", "rendering=\(counts.running)",
+                      "completed=\(counts.ready)", "attention=\(counts.failed)", clip, error ?? "ok"]
+        let line = Data((fields.joined(separator: "\t") + "\n").utf8)
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/S.A.M")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("proxy-queue.log")
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: line)
+        } else {
+            try? line.write(to: url)
+        }
     }
 
     fileprivate func claim() throws -> PreviewJob? {
@@ -274,6 +303,7 @@ private actor PreviewRunner {
                     // The link is written beside the proxy the moment it exists, so shared storage never lags the catalogue.
                     ProxyLinks.record(projectID: job.projectID, asset: asset, proxy: record)
                     try queue.finish(job)
+                    queue.logStatus(job.projectID, clip: asset.fileName, error: nil)
                     registry.queueTranscriptionForPublishedProxy(projectID: job.projectID, assetID: asset.id, catalog: catalog)
                     consecutiveFailures[job.projectID] = 0
                 } catch {
@@ -281,6 +311,7 @@ private actor PreviewRunner {
                         consecutiveFailures[job.projectID, default: 0] += 1
                     }
                     try queue.finish(job, error: error.localizedDescription, pause: consecutiveFailures[job.projectID, default: 0] >= 3)
+                    queue.logStatus(job.projectID, clip: job.assetID, error: error.localizedDescription)
                 }
                 let status = try queue.status(job.projectID)
                 if status.queued + status.running == 0 || (status.ready > 0 && status.ready.isMultiple(of: 25) && consecutiveFailures[job.projectID] == 0) {

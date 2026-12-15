@@ -37,5 +37,19 @@ import Testing
         #expect(ResolvePreviewEncoder.audioTrackLayouts(try probe(audio(6, "unknown"))) !=
                 ResolvePreviewEncoder.audioTrackLayouts(try probe(audio(6, "5.1"))))
     }
+
+    @Test func unlabelledMultichannelAudioMatchesItsPackagedCopy() throws {
+        // A camera original with four unlabelled channels; the MOV copy reports a default four-channel label.
+        let original = try probe(#"{"codec_type":"video"},"# + audio(4, "unknown"))
+        #expect(ResolvePreviewEncoder.audioTracksMatch(original: original, preview: try probe(audio(4, "4.0"))))
+        #expect(ResolvePreviewEncoder.audioTracksMatch(original: original, preview: try probe(audio(4, "quad"))))
+        // Anything that really changed is still rejected.
+        #expect(!ResolvePreviewEncoder.audioTracksMatch(original: original, preview: try probe(audio(2, "stereo"))))
+        #expect(!ResolvePreviewEncoder.audioTracksMatch(original: original, preview: try probe(audio(4, "4.0", codec: "aac"))))
+        #expect(!ResolvePreviewEncoder.audioTracksMatch(original: original, preview: try probe(audio(4, "4.0") + "," + audio(2, "stereo"))))
+        // A labelled original must keep its label.
+        #expect(!ResolvePreviewEncoder.audioTracksMatch(original: try probe(audio(6, "5.1")), preview: try probe(audio(6, "6.0"))))
+        #expect(ResolvePreviewEncoder.audioTracksMatch(original: try probe(audio(2, "stereo")), preview: try probe(audio(2, "stereo"))))
+    }
 }
 #endif

@@ -277,8 +277,10 @@ extension RemoteAPI {
                 selected = try projectCatalog.db.read { try Asset.fetchAll($0, keys: ids) }
                 guard selected.count == ids.count else { throw ProjectError.missing }
             }
-            return json(["queued": try registry.previews.enqueue(project: project.id, assetID: nil, root: root,
-                                                                  registry: registry, projectVideos: selected)])
+            let queued = try registry.previews.enqueue(project: project.id, assetID: nil, root: root,
+                                                       registry: registry, projectVideos: selected)
+            let pending = try registry.previews.pendingCount(project: project.id, assetIDs: selected.map(\.id))
+            return json(["queued": queued, "alreadyQueued": max(0, pending - queued)])
         case "scan":
             try registry.startScan(project: project.id, sourceID: q["source"] ?? "")
         case "invite":

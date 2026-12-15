@@ -117,7 +117,9 @@ function clipBatchToolbar() {
     message.textContent='Checking which clips need proxies…';
     try {
       const result=await json('/v1/projects/'+encodeURIComponent(selectedProject)+'/generate-proxies?'+queryString(params),{method:'POST'});
-      message.textContent=result.queued ? result.queued+' '+(result.queued===1?'clip':'clips')+' queued for Resolve.' : 'No selected clips need a new proxy.';
+      const waiting=result.alreadyQueued || 0;
+      message.textContent=result.queued ? result.queued+' '+(result.queued===1?'clip':'clips')+' queued for Resolve.'+(waiting?' '+waiting+' already in the queue.':'')
+        : waiting ? waiting+' '+(waiting===1?'clip is':'clips are')+' already in the proxy queue and will render in turn.' : 'No selected clips need a new proxy.';
     } catch(error) {
       if(error instanceof AuthError)return signedOut();
       message.classList.add('bad'); message.textContent=error.message;

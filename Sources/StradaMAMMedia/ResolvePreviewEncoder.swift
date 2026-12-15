@@ -95,6 +95,19 @@ public final class ResolvePreviewEncoder {
         }
     }
 
+    /// Whether a packaged preview kept the original's audio: the same tracks in the same order, each with the same
+    /// channel count, sample rate and codec. A track the camera recorded with no layout label (Blackmagic RAW writes
+    /// 2, 4 or more unlabelled PCM channels) is matched on those alone, because copying it into a MOV makes FFprobe
+    /// report whatever default label fits the channel count. A labelled original must keep its label.
+    static func audioTracksMatch(original: FFProbeResult, preview: FFProbeResult) -> Bool {
+        let before = audioTrackLayouts(original), after = audioTrackLayouts(preview)
+        guard before.count == after.count else { return false }
+        return zip(before, after).allSatisfy { source, copy in
+            source[0] == copy[0] && source[2] == copy[2] && source[3] == copy[3] &&
+                (source[1] == "unknown" || source[1] == copy[1])
+        }
+    }
+
     private static func pictureTiming(_ probe: FFProbeResult) -> String {
         guard let stream = probe.videoStream else { return "FFprobe did not find a picture track." }
         return "FFprobe found \(stream.codec_name ?? "an unknown codec"), \(stream.nb_frames ?? "unknown") frames, " +
@@ -495,7 +508,7 @@ public final class ResolvePreviewEncoder {
             guard proxy.height > 0, abs(Double(proxy.displayWidth) / Double(proxy.height) / aspect - 1) < 0.01 else {
                 throw ResolvePreviewError("The preview has different framing from the catalogued original.")
             }
-            guard Self.audioTrackLayouts(source) == Self.audioTrackLayouts(probe) else {
+            guard Self.audioTracksMatch(original: source, preview: probe) else {
                 throw ResolvePreviewError("The source audio track layout was not preserved.")
             }
             if hasSourceHolds && !hasSpatialAudio, try !Self.audioPresentationMatches(original: input, output: url, tools: tools) {

@@ -331,7 +331,7 @@ async function projectSettings() {
       if(result.link){link.value=result.link;link.hidden=false;link.focus();link.select();notice.textContent='Copy this private invitation and share it with '+name.value+'.';name.value='';}
       if(endpoint==='previews')notice.textContent=result.queued ? result.queued+' queued for Resolve.' : 'No additional clips to queue.';
       if(result.savedTo)notice.textContent='Metadata backup saved to '+result.savedTo;
-      if(endpoint==='generate-proxies')notice.textContent=result.queued ? result.queued+(result.queued===1?' clip':' clips')+' queued for Resolve, smallest picture first.' : 'No clips need a new proxy.';
+      if(endpoint==='generate-proxies')notice.textContent=result.queued ? result.queued+(result.queued===1?' clip':' clips')+' queued for Resolve, smallest picture first.' : result.alreadyQueued ? result.alreadyQueued+' clips are already in the proxy queue.' : 'No clips need a new proxy.';
       if(endpoint==='sync-proxy-links')notice.textContent=result.written+' link records written · '+result.registered+' proxies registered from their records · '+result.current+' already current · '+result.skipped+' left alone (not verifiable).';
       if(endpoint==='cancel-proxies')notice.textContent=result.cancelled ? result.cancelled+(result.cancelled===1?' queued clip':' queued clips')+' cancelled. The clip rendering now will finish.' : 'No clips were waiting.';
       if(endpoint==='remove-folder')notice.textContent='Source folder removed. '+clipCountText(result.removedClips)+' removed from this project.';

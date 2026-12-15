@@ -112,14 +112,15 @@ function clipBatchToolbar() {
       params.set('all','1');
       if(clipBatch.excluded.size)params.set('exclude',[...clipBatch.excluded].join(','));
     }
+    params.set('front','1');
     clipBatch.pending=true; renderClipBatch();
     message.classList.remove('bad');
     message.textContent='Checking which clips need proxies…';
     try {
       const result=await json('/v1/projects/'+encodeURIComponent(selectedProject)+'/generate-proxies?'+queryString(params),{method:'POST'});
       const waiting=result.alreadyQueued || 0;
-      message.textContent=result.queued ? result.queued+' '+(result.queued===1?'clip':'clips')+' queued for Resolve.'+(waiting?' '+waiting+' already in the queue.':'')
-        : waiting ? waiting+' '+(waiting===1?'clip is':'clips are')+' already in the proxy queue and will render in turn.' : 'No selected clips need a new proxy.';
+      message.textContent=result.queued ? result.queued+' '+(result.queued===1?'clip':'clips')+' moved to the front of the proxy queue.'
+        : waiting ? waiting+' '+(waiting===1?'clip is':'clips are')+' already queued and now at the front of the proxy queue.' : 'No selected clips need a new proxy.';
     } catch(error) {
       if(error instanceof AuthError)return signedOut();
       message.classList.add('bad'); message.textContent=error.message;

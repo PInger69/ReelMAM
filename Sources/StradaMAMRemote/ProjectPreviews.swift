@@ -96,7 +96,8 @@ final class ProjectPreviews: @unchecked Sendable {
     }
 
     func enqueue(project id: String, assetID: String?, root: String, registry: StudioProjects,
-                 includeMountedMOV: Bool = false, retry: FailedRetry? = nil, projectVideos: [Asset]? = nil) throws -> Int {
+                 includeMountedMOV: Bool = false, retry: FailedRetry? = nil, projectVideos: [Asset]? = nil,
+                 automatic: Bool = false) throws -> Int {
         guard !root.isEmpty, root.hasPrefix("/") else { throw ProjectError.folder }
         guard try !registry.isScanning(id) else { throw ProjectError.busy }
         if let retry {
@@ -162,7 +163,8 @@ final class ProjectPreviews: @unchecked Sendable {
                     ON CONFLICT(projectID,assetID) DO UPDATE SET revision=excluded.revision,root=excluded.root,state='queued',detail=NULL,
                         priority=excluded.priority,name=excluded.name
                     WHERE previewJob.state NOT IN ('queued','running')
-                    """, arguments: [id,asset.id,revision,rootURL.path,Int64(asset.width) * Int64(asset.height),asset.fileName])
+                      AND NOT (? AND previewJob.state='failed' AND previewJob.revision=excluded.revision)
+                    """, arguments: [id,asset.id,revision,rootURL.path,Int64(asset.width) * Int64(asset.height),asset.fileName,automatic])
                 count += db.changesCount
             }
             return count
@@ -178,6 +180,19 @@ final class ProjectPreviews: @unchecked Sendable {
         return try db.read { db in
             try String.fetchAll(db, sql: "SELECT assetID FROM previewJob WHERE projectID=? AND state IN ('queued','running')",
                                 arguments: [id]).filter { wanted.contains($0) }.count
+        }
+    }
+
+    /// Puts these waiting clips ahead of everything else in the queue; the newest request goes first.
+    func moveToFront(project id: String, assetIDs: [String]) throws {
+        guard !assetIDs.isEmpty else { return }
+        let wanted = Set(assetIDs), front = -Int64(Date().timeIntervalSince1970)
+        try db.write { db in
+            for assetID in try String.fetchAll(db, sql: "SELECT assetID FROM previewJob WHERE projectID=? AND state='queued'", arguments: [id])
+            where wanted.contains(assetID) {
+                try db.execute(sql: "UPDATE previewJob SET priority=? WHERE projectID=? AND assetID=? AND state='queued'",
+                               arguments: [front,id,assetID])
+            }
         }
     }
 
@@ -227,7 +242,8 @@ final class ProjectPreviews: @unchecked Sendable {
     /// One line per finished clip in ~/Library/Logs/S.A.M/proxy-queue.log, so the run can be followed
     /// (and its completion noticed) without opening the app.
     fileprivate func logStatus(_ projectID: String, clip: String, error: String?) {
-        guard let counts = try? status(projectID) else { return }
+        // Only the installed host writes the log; test runs must not add lines to it.
+        guard Bundle.main.bundleIdentifier == "com.stradaxr.mam", let counts = try? status(projectID) else { return }
         let fields = [ISO8601DateFormatter().string(from: Date()), projectID, "queued=\(counts.queued)", "rendering=\(counts.running)",
                       "completed=\(counts.ready)", "attention=\(counts.failed)", clip, error ?? "ok"]
         let line = Data((fields.joined(separator: "\t") + "\n").utf8)

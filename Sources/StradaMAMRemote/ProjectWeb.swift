@@ -139,7 +139,7 @@ function workspaceSidebar({active='clips', projectName=null, libraryNav=null}={}
     me.accountID?workspaceLink('Local copies','local-copies',null,active==='local-copies','↓'):null,
     workspaceLink('Media Status','media-status',null,active==='media-status','◫'),
     !me.accountID?h('a',{class:'workspace-link',href:'/'},h('span',{class:'workspace-symbol','aria-hidden':'true'},'▤'),'Studio Library'):null,
-    me.accountID?h('a',{class:'workspace-link',href:'/v1/downloads/desktop'},h('span',{class:'workspace-symbol','aria-hidden':'true'},'↓'),'Download Desktop App'):null):null;
+    me.accountID && !navigator.userAgent.includes('SAMDesktop')?h('a',{class:'workspace-link',href:'/v1/downloads/desktop'},h('span',{class:'workspace-symbol','aria-hidden':'true'},'↓'),'Download Desktop App'):null):null;
   const context=projectName?h('section',{class:'workspace-context'},h('h2',{},projectName),
     h('nav',{'aria-label':'Project navigation'},
       workspaceLink('Clips','clips',selectedProject,active==='clips','▤'),

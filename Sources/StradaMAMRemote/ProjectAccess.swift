@@ -259,7 +259,7 @@ extension RemoteAPI {
         case "cancel-proxies":
             return json(["cancelled": try registry.previews.cancelQueued(project: project.id)])
         case "generate-proxies":
-            guard let root = project.managedPreviewRoot else {
+            guard let root = try project.managedPreviewRoot ?? registry.ensurePreviewRoot(project) else {
                 return .error(409, "Choose managed proxy storage in Project Settings before generating proxies.")
             }
             let projectCatalog = try registry.catalog(project.id)
@@ -279,6 +279,8 @@ extension RemoteAPI {
             }
             let queued = try registry.previews.enqueue(project: project.id, assetID: nil, root: root,
                                                        registry: registry, projectVideos: selected)
+            // Clips someone asks for by hand go ahead of the automatic queue.
+            if q["front"] == "1" { try registry.previews.moveToFront(project: project.id, assetIDs: selected.map(\.id)) }
             let pending = try registry.previews.pendingCount(project: project.id, assetIDs: selected.map(\.id))
             return json(["queued": queued, "alreadyQueued": max(0, pending - queued)])
         case "scan":

@@ -121,10 +121,12 @@ final class NewFootageWatch: @unchecked Sendable {
         guard fm.fileExists(atPath: root, isDirectory: &isFolder), isFolder.boolValue else { return }
         guard try !registry.isScanning(project.id) else { return }
         let catalog = try registry.catalog(project.id)
-        // Footage found on an earlier pass has been catalogued by now; queue whatever still needs a proxy.
-        if state.awaitingProxies.contains(project.id), let managed = project.managedPreviewRoot {
+        // Every pass inventories the whole project and queues each clip that still needs a proxy.
+        // A clip that already failed waits for its original to change or for someone to retry it.
+        if let managed = try registry.ensurePreviewRoot(project) {
             let videos = try catalog.db.read { try Asset.fetchAll($0) }.filter { $0.mediaKind == .video }
-            _ = try registry.previews.enqueue(project: project.id, assetID: nil, root: managed, registry: registry, projectVideos: videos)
+            _ = try registry.previews.enqueue(project: project.id, assetID: nil, root: managed, registry: registry,
+                                              projectVideos: videos, automatic: true)
             state.awaitingProxies.remove(project.id)
         }
         let catalogued = try catalog.db.read { try String.fetchSet($0, sql: "SELECT sourcePath FROM asset") }

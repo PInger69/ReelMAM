@@ -357,6 +357,28 @@ final class StudioProjects: @unchecked Sendable {
         try db.write { try $0.execute(sql: "UPDATE project SET managedPreviewRoot=? WHERE id=?", arguments: [path,id]) }
     }
 
+    /// A project with no proxy folder gets its own on SAM_CACHE, so every project can have proxies made.
+    /// Returns nil when SAM_CACHE is not mounted or the folder cannot be made; nothing existing is changed.
+    func ensurePreviewRoot(_ project: StudioProject) throws -> String? {
+        if let root = project.managedPreviewRoot { return root }
+        let fm = FileManager.default, base = URL(fileURLWithPath: "/Volumes/SAM_CACHE/Projects")
+        guard fm.mountedVolumeURLs(includingResourceValuesForKeys: nil)?.contains(where: { $0.path == "/Volumes/SAM_CACHE" }) == true else { return nil }
+        let cleaned = String(project.name.map { "/:\\".contains($0) || $0.isNewline ? "-" : $0 }).trimmingCharacters(in: .whitespaces)
+        let taken = Set(try projects().compactMap(\.managedPreviewRoot))
+        var name = cleaned.isEmpty || cleaned.hasPrefix(".") ? "Project" : cleaned
+        // Another project may already keep its proxies under this name; never share a folder.
+        if taken.contains(base.appendingPathComponent(name).appendingPathComponent("Proxies").path) { name += " " + String(project.id.prefix(8)) }
+        let folder = base.appendingPathComponent(name).appendingPathComponent("Proxies")
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try setPreviewRoot(folder, project: project.id)
+        } catch {
+            NSLog("S.A.M. could not create a proxy folder for %@: %@", project.name, error.localizedDescription)
+            return nil
+        }
+        return try self.project(project.id).managedPreviewRoot
+    }
+
     func backupManagedProject(_ id: String) {
         do {
             guard let root = try project(id).managedPreviewRoot else { return }

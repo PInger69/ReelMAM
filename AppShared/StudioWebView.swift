@@ -90,6 +90,8 @@ struct StudioWebView: NSViewRepresentable {
         // Do not extract or copy credentials from the user's browser.
         config.websiteDataStore = .default()
         config.mediaTypesRequiringUserActionForPlayback = []
+        // Lets the served pages know they are inside the desktop app, to hide browser-only links.
+        config.applicationNameForUserAgent = "SAMDesktop"
         if openAppSettings != nil {
             config.userContentController.add(context.coordinator, name: Self.appSettingsHandler)
         }

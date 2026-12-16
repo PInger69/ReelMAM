@@ -24,6 +24,21 @@ import StradaMAMCore
         #expect(try f.users.passwordLogin(email:pending.email,password:password,peer:"test",now:Date()).id == pending.id)
     }
 
+    @Test func simpleSignUpSignsInAtOnceButNeverHandsOutTheAdministratorAddress() throws {
+        let f=try HostAccountTests.Fixture();defer{f.cleanup()}
+        f.api.accountService=HostAccountService(users:f.users,grants:f.grants,sender:nil,ownerEmail:"admin@example.test",studioWideAccess:true,openRegistration:true)
+        let password="simple sign-up password example"
+        let member=try JSONSerialization.data(withJSONObject:["name":"Member","email":"member@example.test","password":password])
+        #expect(f.request("/v1/auth/register",method:"POST",body:member).header("Set-Cookie") != nil)
+        #expect(try f.users.passwordLogin(email:"member@example.test",password:password,peer:"test",now:Date()).approvedAt != nil)
+        #expect(f.request("/v1/auth/register",method:"POST",body:member).status == 400)
+        let admin=try JSONSerialization.data(withJSONObject:["name":"Admin","email":"admin@example.test","password":password])
+        let claimed=f.request("/v1/auth/register",method:"POST",body:admin)
+        #expect(claimed.status == 200 && claimed.header("Set-Cookie") == nil)
+        let login=try JSONSerialization.data(withJSONObject:["email":"admin@example.test","password":password])
+        #expect(f.request("/v1/auth/login",method:"POST",body:login).status == 403)
+    }
+
     @Test func passwordRequiresEmailProofApprovalAndSurvivesRestart() throws {
         let f=try HostAccountTests.Fixture();defer{f.cleanup()}
         let now=Date(),password="a long unique test password"

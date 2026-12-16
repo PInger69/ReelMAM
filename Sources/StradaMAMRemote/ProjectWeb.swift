@@ -41,6 +41,8 @@ function workspaceProjectTree(active) {
       return h('a',{class:'workspace-link workspace-project'+(current?' is-current':''),href:projectLink('clips',project.id),
         'aria-current':current?(active==='clips'?'page':'true'):null,'data-project':project.id,title:name},icon('folder'),h('span',{},name));
     }));
+    // The folder tree hangs under the open project's name; draw it now that the name is on the page.
+    if(typeof drawBins==='function' && Array.isArray(state.bins) && document.getElementById('side'))drawBins();
   }).catch(()=>entries.replaceChildren(h('p',{class:'dim'},'Could not load projects.')));
   return tree;
 }
@@ -499,6 +501,7 @@ async function projectSettings() {
     .workspace-projects[open] summary::after {transform:rotate(45deg)}
     .workspace-project-children {padding-left:16px}
     .workspace-project-list {max-height:min(220px,30dvh);overflow-y:auto;overscroll-behavior:contain}
+    .workspace-project-list:has(#project-folders) {max-height:none;overflow:visible}
     .workspace-project-list .workspace-project {min-height:32px}
     .workspace-project span:last-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .workspace-project .icon {color:var(--secondary)}

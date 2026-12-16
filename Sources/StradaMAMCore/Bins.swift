@@ -163,7 +163,12 @@ extension Catalog {
             }
             // Parents before children, so each bin can point at its parent's bin.
             for folder in folders.sorted(by: { ($0.count, $0) < ($1.count, $1) }) {
-                let parentID = folder == root ? nil : byPath[(folder as NSString).deletingLastPathComponent]?.id
+                // A source that sits inside another of the project's sources keeps its place in that
+                // source's tree, so the sidebar follows the disk instead of listing it at the top.
+                let parentPath = (folder as NSString).deletingLastPathComponent
+                let parentID = try folder == root
+                    ? Bin.filter(sql: "folderPath = ?", arguments: [parentPath]).fetchOne(db)?.id
+                    : byPath[parentPath]?.id
                 let label = folder == root ? (name ?? (root as NSString).lastPathComponent) : (folder as NSString).lastPathComponent
                 var bin = byPath[folder] ?? Bin(name: label, parentID: parentID)
                 bin.folderPath = folder

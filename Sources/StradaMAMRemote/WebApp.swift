@@ -268,7 +268,26 @@ function drawBins() {
     rows.push(h('h3', {}, title));
     list.forEach(b => { rows.push(item(b.name, b.isSmart ? 'smart' : 'folder', b.id, b.count, 0)); walk(b.id, 1); });
   };
-  section('Folders', tops.filter(b => b.isFolder));
+  // The folder tree sits directly under the open project's name and follows the disk. A project with
+  // one root folder shows that folder's contents, so the project name is not repeated beneath itself.
+  const walkInto = (list, parent, depth) => children(parent).forEach(b => { list.push(item(b.name, b.isSmart ? 'smart' : 'folder', b.id, b.count, depth)); walkInto(list, b.id, depth + 1); });
+  const topFolders = tops.filter(b => b.isFolder), folderRows = [];
+  if (topFolders.length === 1 && children(topFolders[0].id).length) walkInto(folderRows, topFolders[0].id, 1);
+  else topFolders.forEach(b => { folderRows.push(item(b.name, 'folder', b.id, b.count, 1)); walkInto(folderRows, b.id, 2); });
+  const currentProject = document.querySelector('.workspace-project.is-current');
+  let projectFolders = document.getElementById('project-folders');
+  if (currentProject) {
+    if (!projectFolders || projectFolders.previousElementSibling !== currentProject) {
+      projectFolders?.remove();
+      projectFolders = h('div', { id: 'project-folders', 'aria-label': 'Project folders' });
+      currentProject.after(projectFolders);
+    }
+    projectFolders.replaceChildren(...folderRows);
+  } else {
+    // The project list has not loaded yet, or this page has none: keep the folders in the lower list.
+    projectFolders?.remove();
+    if (folderRows.length) rows.push(h('h3', {}, 'Folders'), ...folderRows);
+  }
   section('Bins', tops.filter(b => !b.isFolder));
   side.replaceChildren(...rows);
 }

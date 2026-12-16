@@ -455,8 +455,12 @@ public final class ResolvePreviewEncoder {
         let hasSourceTC = source.timecodeString != nil
         let validTimecode = source.timecodeString.map { Timecode($0, rate: asset.frameRate) == asset.startTimecode }
             ?? (!raw && asset.startTimecodeFrames == 0 && !asset.dropFrame)
-        guard var original = source.asset(path: asset.sourcePath), validTimecode else {
-            throw ResolvePreviewError("The original’s current timing or audio differs from its project record.", isClipSpecific: true)
+        // Say what differs, so a failure can be diagnosed from the queue without opening the file.
+        guard var original = source.asset(path: asset.sourcePath) else {
+            throw ResolvePreviewError("The original’s current timing or audio differs from its project record. The file could not be read as a video clip.", isClipSpecific: true)
+        }
+        guard validTimecode else {
+            throw ResolvePreviewError("The original’s current timing or audio differs from its project record. Start timecode is now \(source.timecodeString ?? "absent"); the record has \(asset.startTimecode).", isClipSpecific: true)
         }
         var hasSourceHolds = false
         if input.pathExtension.lowercased() == "mov", original.frameRate == asset.frameRate,
@@ -471,8 +475,8 @@ public final class ResolvePreviewEncoder {
                                              storedFrameCount: original.durationFrames)
             if indexedFragments || editedProRes || hasSourceHolds { original.durationFrames = asset.durationFrames }
         }
-        guard ProxyVerifier.mismatch(source: asset, proxy: original) == nil else {
-            throw ResolvePreviewError("The original’s current timing or audio differs from its project record.", isClipSpecific: true)
+        if let difference = ProxyVerifier.mismatch(source: asset, proxy: original) {
+            throw ResolvePreviewError("The original’s current timing or audio differs from its project record. Found \(difference).", isClipSpecific: true)
         }
         let inputColor = try Self.inputColorSetting(for: asset, probe: source)
         let colorProfile = inputColor == "unmanaged" ? Self.unmanagedColorProfile : Self.editorialColorProfile

@@ -163,7 +163,8 @@ public final class HostAccountStore: @unchecked Sendable {
     }
     /// Manual-approval pilot: a claimed email is explicitly marked unverified.
     /// No session, project access or owner privilege is granted by registration.
-    func registerPassword(name rawName: String, email rawEmail: String, password: String, peer: String, now: Date) throws {
+    @discardableResult
+    func registerPassword(name rawName: String, email rawEmail: String, password: String, peer: String, now: Date) throws -> HostUser {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let email = Self.normalizeEmail(rawEmail), !name.isEmpty, name.count <= 160,
               !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw HostAccountError.invalidProfile }
@@ -177,11 +178,12 @@ public final class HostAccountStore: @unchecked Sendable {
         }
         let salt = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
         let hash = try Self.passwordHash(password, salt: salt, rounds: 600_000)
-        try db.write { db in
+        return try db.write { db in
             guard try HostUser.filter(Column("email") == email).fetchOne(db) == nil else { throw HostAccountError.accountExists }
             let user = HostUser(id: UUID().uuidString,name:name,email:email,phone:nil,verifiedAt:now,disabled:false,emailVerified:false)
             try user.insert(db)
             try db.execute(sql: "INSERT INTO accountPassword VALUES(?,?,?,?)", arguments: [user.id,salt,hash,600_000])
+            return user
         }
     }
 

@@ -26,7 +26,7 @@ async function openAccountAccess(message) {
 }
 async function showAccountSignIn(message, signIn=true) {
   const availability=await json('/v1/auth/status');
-  const manualRegistration=availability.manualRegistration===true;
+  const manualRegistration=availability.manualRegistration===true, openRegistration=availability.openRegistration===true;
   let mode='login', challenge=null;
   const heading=h('h2',{},'Sign in to S.A.M.');
   const name=h('input',{type:'text',autocomplete:'name',maxlength:160,'aria-label':'Your name'});
@@ -53,7 +53,7 @@ async function showAccountSignIn(message, signIn=true) {
     adminReset.hidden=mode!=='login';
     if(mode==='admin-reset'){codeLabel.hidden=false;code.required=true;}
     register.hidden=mode!=='login';reset.hidden=mode!=='login' || !availability.configured;login.hidden=mode==='login';
-    feedback.textContent=mode==='admin-reset'?'Enter the one-time code provided by your host administrator and a new password of at least 8 characters.':mode==='login'?'Approved users have access to all studio projects.':mode==='register' && manualRegistration?'Use at least 8 characters. An administrator must approve your account before you can sign in.':'Use at least 8 characters. Verify your email to '+(mode==='register'?'register; an administrator then approves your account.':'set a new password.');
+    feedback.textContent=mode==='admin-reset'?'Enter the one-time code provided by your host administrator and a new password of at least 8 characters.':mode==='login'?'Approved users have access to all studio projects.':mode==='register' && openRegistration?'Enter your name, email and a password of at least 8 characters.':mode==='register' && manualRegistration?'Use at least 8 characters. An administrator must approve your account before you can sign in.':'Use at least 8 characters. Verify your email to '+(mode==='register'?'register; an administrator then approves your account.':'set a new password.');
   }
   const form=h('form',{class:'account-form',onsubmit:async e=>{
     e.preventDefault();submit.disabled=true;
@@ -64,8 +64,8 @@ async function showAccountSignIn(message, signIn=true) {
       } else if(mode==='login') {
         await post('/v1/auth/login',{email:email.value,password:password.value});
       } else if(mode==='register' && manualRegistration) {
-        await post('/v1/auth/register',{name:name.value,email:email.value,password:password.value});
-        setMode('login');feedback.textContent='Account created. An administrator must approve it before you can sign in.';return;
+        const result=await post('/v1/auth/register',{name:name.value,email:email.value,password:password.value});
+        if(!openRegistration || result.status==='pendingApproval'){setMode('login');feedback.textContent='Account created. An administrator must approve it before you can sign in.';return;}
       } else if(!challenge) {
         const result=await post('/v1/auth/request-code',{name:name.value,email:email.value});
         challenge=result.challenge;codeLabel.hidden=false;code.required=true;

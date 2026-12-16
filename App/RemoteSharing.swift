@@ -378,7 +378,9 @@ final class RemoteSharingModel {
         } else { sender = nil }
         return HostAccountService(users: users, grants: hub.grants, sender: sender,
                                   installer: installer, ownerEmail: owner, publicURL: publicURL, studioWideAccess: true,
-                                  manualRegistration: UserDefaults.standard.bool(forKey: "samManualRegistrationEnabled"))
+                                  manualRegistration: UserDefaults.standard.bool(forKey: "samManualRegistrationEnabled"),
+                                  // On unless switched off: defaults write com.stradaxr.mam samOpenRegistrationEnabled -bool NO
+                                  openRegistration: UserDefaults.standard.object(forKey: "samOpenRegistrationEnabled") as? Bool ?? true)
     }
 
     func restoreAccountService() {

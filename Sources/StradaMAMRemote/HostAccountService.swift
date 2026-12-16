@@ -19,7 +19,11 @@ public final class HostAccountService: @unchecked Sendable {
     public let publicURL: URL?
     public let studioWideAccess: Bool
     public let manualRegistration: Bool
-    public init(users: HostAccountStore, grants: GrantStore, sender: Sender?, installer: URL? = nil, ownerEmail: String? = nil, publicURL: URL? = nil, studioWideAccess: Bool = false, manualRegistration: Bool = false) {
+    /// Simple sign-up: a name, email and password create a working account at once, with no emailed code and no approval step.
+    public let openRegistration: Bool
+    public init(users: HostAccountStore, grants: GrantStore, sender: Sender?, installer: URL? = nil, ownerEmail: String? = nil, publicURL: URL? = nil, studioWideAccess: Bool = false, manualRegistration: Bool = false,
+                openRegistration: Bool = false) {
+        self.openRegistration = openRegistration
         self.users = users; self.grants = grants; self.send = sender; self.installer = installer
         self.manualRegistration = manualRegistration
         self.studioWideAccess = studioWideAccess
@@ -46,8 +50,10 @@ extension RemoteAPI {
                 let passwordSignIn: Bool
                 let studioWideAccess: Bool
                 let manualRegistration: Bool
+                let openRegistration: Bool
             }
-            return json(Status(configured: accountService?.send != nil, individualSignInRequired: requireAccountSignIn, passwordSignIn: accountService != nil, studioWideAccess: accountService?.studioWideAccess == true, manualRegistration: accountService?.manualRegistration == true))
+            return json(Status(configured: accountService?.send != nil, individualSignInRequired: requireAccountSignIn, passwordSignIn: accountService != nil, studioWideAccess: accountService?.studioWideAccess == true, manualRegistration: accountService?.manualRegistration == true || accountService?.openRegistration == true,
+                               openRegistration: accountService?.openRegistration == true))
         }
         guard let service = accountService else { return .error(503,"Account sign-in is being configured by the host administrator.") }
         guard request.method == "POST", request.headers["content-type"]?.lowercased().hasPrefix("application/json") == true,
@@ -62,10 +68,18 @@ extension RemoteAPI {
                 try audit.append(AuditEvent(kind:.admin,editor:user.name,method:"POST",path:"auth/password-reset",detail:user.id),at:now)
                 return try accountSession(user,service:service,now:now)
             case "/v1/auth/register":
-                guard service.manualRegistration else { return .error(403,"Use email verification to register on this host") }
+                guard service.manualRegistration || service.openRegistration else { return .error(403,"Use email verification to register on this host") }
                 struct Input: Decodable { let name, email, password: String }
                 let input = try JSONDecoder().decode(Input.self, from: request.body)
-                try service.users.registerPassword(name: input.name,email: input.email,password: input.password,peer: peer,now: now)
+                let created = try service.users.registerPassword(name: input.name,email: input.email,password: input.password,peer: peer,now: now)
+                // Simple sign-up signs the new person in at once. The administrator's own address is never
+                // handed out this way: whoever registers it still waits for approval.
+                if service.openRegistration, created.email != service.ownerEmail {
+                    try service.users.approve(created.id, now: now)
+                    guard let approved = try service.users.user(created.id) else { throw HostAccountError.forbidden }
+                    try audit.append(AuditEvent(kind: .admin,editor: approved.name,method: "POST",path: "auth/registered",detail: approved.id),at: now)
+                    return try accountSession(approved, service: service, now: now)
+                }
                 try audit.append(AuditEvent(kind: .admin,method: "POST",path: "auth/registered-pending-approval"),at: now)
                 return json(["status":"pendingApproval"])
             case "/v1/auth/login":

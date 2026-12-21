@@ -52,7 +52,7 @@ function reviewToolbar() {
   const layout=h('button',{class:'layout-switch',onclick:()=>setClipLayout(clipLayout==='list'?'thumbnails':'list')},clipLayoutSwitchLabel());
   filters.append(clear); bar.append(toggle,filters); if(state.me.projectName)bar.append(layout); return bar;
 }
-const clipBatch = {scope:null, all:false, ids:new Set(), excluded:new Set(), pending:false};
+const clipBatch = {scope:null, all:false, ids:new Set(), excluded:new Set(), pending:false, anchor:null};
 function clipBatchParams() {
   const params=clipFilterParams();
   if(state.q)params.set('q',state.q);
@@ -73,6 +73,16 @@ function renderClipBatch() {
   toolbar.querySelector('.batch-select-all').disabled=!active || !state.page?.total || clipBatch.all && !clipBatch.excluded.size;
   toolbar.querySelector('.batch-clear').disabled=!count;
   toolbar.querySelector('.batch-generate').disabled=!count || clipBatch.pending;
+  for(const button of toolbar.querySelectorAll('.batch-action'))button.disabled=!count || clipBatch.pending;
+  // Export and Show in Finder work on clips picked one by one, not on everything that matches.
+  for(const button of toolbar.querySelectorAll('.batch-picked'))button.disabled=!count || clipBatch.pending || clipBatch.all;
+  const finder=toolbar.querySelector('.batch-finder');
+  if(finder) {
+    const off=!count || clipBatch.pending || clipBatch.all;
+    finder.classList.toggle('is-disabled',off);
+    finder.querySelector('summary').setAttribute('aria-disabled',String(off));
+    if(off)finder.open=false;
+  }
   const countLabel=toolbar.querySelector('.batch-count');
   const label=count+' selected'+(count && clipBatch.all?' across all matching clips':'');
   if(countLabel.textContent!==label)countLabel.textContent=label;
@@ -102,16 +112,192 @@ function selectClipForBatch(id,multiple) {
   }
   renderClipBatch();
 }
+// Shift-click: every clip from the last one clicked to this one, in the order shown. With Command it adds to the selection.
+function selectClipRange(id,additive) {
+  const items=state.page?.items || [];
+  const from=items.findIndex(a=>a.id===clipBatch.anchor), to=items.findIndex(a=>a.id===id);
+  if(from<0 || to<0) {selectClipForBatch(id,additive);clipBatch.anchor=id;return;}
+  const range=items.slice(Math.min(from,to),Math.max(from,to)+1).map(a=>a.id);
+  setClipBatchIDs(range,additive);
+}
+function setClipBatchIDs(ids,additive) {
+  if(clipBatch.all && additive) ids.forEach(id=>clipBatch.excluded.delete(id));
+  else {
+    if(!additive) {clipBatch.all=false;clipBatch.excluded.clear();clipBatch.ids=new Set();}
+    ids.forEach(id=>clipBatch.ids.add(id));
+  }
+  renderClipBatch();
+}
+// Drag a box over the clips from empty space to select the ones it touches; Shift or Command adds to the selection.
+document.addEventListener('mousedown',event=>{
+  if(event.shiftKey && event.target instanceof Element && event.target.closest('#main [data-asset]'))event.preventDefault();
+});
+document.addEventListener('pointerdown',event=>{
+  const main=document.getElementById('main');
+  if(event.button!==0 || !main || !canSelectClipBatch() || clipBatch.pending || !(event.target instanceof Element))return;
+  if(!main.contains(event.target) || event.target.closest('[data-asset],button,a,input,select,textarea,summary,details,video,.clip-batch'))return;
+  if(!main.querySelector('[data-asset]'))return;
+  const additive=event.shiftKey || event.metaKey || event.ctrlKey;
+  const before=new Set(clipBatch.ids), startX=event.clientX, startY=event.clientY;
+  let box=null;
+  const move=e=>{
+    if(!box && Math.hypot(e.clientX-startX,e.clientY-startY)<4)return;
+    if(!box){box=h('div',{class:'clip-marquee'});document.body.append(box);}
+    const left=Math.min(startX,e.clientX), top=Math.min(startY,e.clientY), right=Math.max(startX,e.clientX), bottom=Math.max(startY,e.clientY);
+    Object.assign(box.style,{left:left+'px',top:top+'px',width:(right-left)+'px',height:(bottom-top)+'px'});
+    const hit=[...main.querySelectorAll('[data-asset]')].filter(el=>{
+      const r=el.getBoundingClientRect();
+      return r.right>left && r.left<right && r.bottom>top && r.top<bottom;
+    }).map(el=>el.dataset.asset);
+    if(additive && !clipBatch.all) {clipBatch.ids=new Set(before);setClipBatchIDs(hit,true);}
+    else setClipBatchIDs(hit,additive);
+    if(hit.length)clipBatch.anchor=hit[hit.length-1];
+    e.preventDefault();
+  };
+  const up=()=>{box?.remove();document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',up);};
+  document.addEventListener('pointermove',move);
+  document.addEventListener('pointerup',up);
+  document.addEventListener('pointercancel',up);
+});
+// The selection as the project actions read it: the picked clips, or everything matching with exceptions.
+function clipBatchSelection() {
+  const params=clipBatch.all ? clipBatchParams() : new URLSearchParams({ids:[...clipBatch.ids].join(',')});
+  if(clipBatch.all) {
+    params.set('all','1');
+    if(clipBatch.excluded.size)params.set('exclude',[...clipBatch.excluded].join(','));
+  }
+  return params;
+}
+function clipBatchIncludes(id) {
+  return clipBatch.all ? !clipBatch.excluded.has(id) : clipBatch.ids.has(id);
+}
+// Show in Finder and Export to… go through the desktop app; a browser cannot reach the Mac's folders.
+const nativeFiles=()=>window.webkit?.messageHandlers?.samFiles;
+const plural=(n,one,many)=>n+' '+(n===1?one:many);
+// Right-click (or Control-click) a sidebar folder or bin to remove it from S.A.M.
+function sideItemMenu(event,bin) {
+  if(!bin || !selectedProject || !state.me.canManageCurrentProject || window.samSample)return;
+  event.preventDefault();
+  document.querySelector('.side-menu')?.remove();
+  const close=()=>{menu.remove();document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',escape,true);};
+  const outside=e=>{if(!menu.contains(e.target))close();};
+  const escape=e=>{if(e.key==='Escape'){e.stopPropagation();close();}};
+  const menu=h('div',{class:'batch-menu side-menu',role:'menu'},
+    h('button',{type:'button',role:'menuitem',onclick:()=>{close();removeSideItem(bin);}},'Remove from S.A.M.…'));
+  document.body.append(menu);
+  // The page's content security policy blocks style attributes, so place the menu through the CSSOM.
+  const box=menu.getBoundingClientRect();
+  menu.style.left=Math.max(4,Math.min(event.clientX,innerWidth-box.width-4))+'px';
+  menu.style.top=Math.max(4,Math.min(event.clientY,innerHeight-box.height-4))+'px';
+  document.addEventListener('pointerdown',outside,true);
+  document.addEventListener('keydown',escape,true);
+  menu.querySelector('button').focus();
+}
+async function removeSideItem(bin) {
+  const question=bin.isFolder
+    ? 'Remove the folder “'+bin.name+'” from S.A.M.?\n\nIts clips leave S.A.M. The files stay on disk and are not moved to the Trash. Later scans skip this folder until it is added to the project again. Locked clips are kept.'
+    : 'Remove the bin “'+bin.name+'”?\n\nIts clips stay in S.A.M.';
+  if(!confirm(question))return;
+  const message=document.querySelector('#clip-batch .batch-message');
+  message?.classList.remove('bad');
+  try {
+    const result=await json('/v1/projects/'+encodeURIComponent(selectedProject)+'/remove-bin?'+queryString({bin:bin.id}),{method:'POST'});
+    await loadBins();
+    if(state.binId && !state.bins.some(b=>b.id===state.binId))state.binId='';
+    drawBins(); clearClipBatch(); await loadClips();
+    const text=!result.folder ? 'Bin “'+bin.name+'” removed.' :
+      '“'+bin.name+'” removed from S.A.M.'+(result.removed?' '+plural(result.removed,'clip','clips')+' removed.':'')+
+      (result.locked?' '+plural(result.locked,'locked clip was','locked clips were')+' kept.':'');
+    const after=document.querySelector('#clip-batch .batch-message');
+    if(after)after.textContent=text;
+  } catch(error) {
+    if(error instanceof AuthError)return signedOut();
+    if(message){message.classList.add('bad');message.textContent=error.message;} else alert(error.message);
+  }
+}
 function clipBatchToolbar() {
   if(!selectedProject || !state.me.canManageCurrentProject || window.samSample)return null;
   const message=h('span',{class:'batch-message',role:'status'});
+  const project='/v1/projects/'+encodeURIComponent(selectedProject);
+  async function act(working,run) {
+    if(!canSelectClipBatch() || !clipBatchCount() || clipBatch.pending)return;
+    clipBatch.pending=true; renderClipBatch();
+    message.classList.remove('bad');
+    message.textContent=working;
+    try {message.textContent=await run();}
+    catch(error) {
+      if(error instanceof AuthError)return signedOut();
+      message.classList.add('bad'); message.textContent=error.message;
+    } finally {clipBatch.pending=false;renderClipBatch();}
+  }
+  const post=(action,extra={})=>{
+    const params=clipBatchSelection();
+    for(const [key,value] of Object.entries(extra))params.set(key,value);
+    return json(project+'/'+action+'?'+queryString(params),{method:'POST'});
+  };
+  const setLocked=locked=>act(locked?'Locking…':'Unlocking…',async()=>{
+    const result=await post('lock-clips',{locked:locked?'1':'0'});
+    for(const asset of state.page?.items || []) if(clipBatchIncludes(asset.id))asset.locked=locked || undefined;
+    for(const row of document.querySelectorAll('#main [data-asset]')) {
+      const asset=state.page?.items.find(a=>a.id===row.dataset.asset);
+      if(asset)row.querySelector('.clip-availability')?.replaceChildren(...clipAvailabilityBadges(asset).filter(Boolean));
+    }
+    return result.changed ? plural(result.changed,'clip','clips')+(locked?' locked.':' unlocked.') : locked ? 'Already locked.' : 'None of these clips were locked.';
+  });
+  const lock=h('button',{type:'button',class:'batch-action',disabled:true,onclick:()=>setLocked(true)},'Lock');
+  const unlock=h('button',{type:'button',class:'batch-action',disabled:true,onclick:()=>setLocked(false)},'Unlock');
+  const picked=()=>(state.page?.items || []).filter(asset=>clipBatch.ids.has(asset.id));
+  const exportTo=h('button',{type:'button',class:'batch-picked',disabled:true,onclick:()=>act(nativeFiles()?'Choose a folder…':'Starting downloads…',async()=>{
+    const items=picked();
+    if(!items.length)return 'Select clips on this page to export.';
+    const skipped=clipBatch.ids.size-items.length;
+    const elsewhere=skipped ? ' '+plural(skipped,'clip','clips')+' picked on other pages '+(skipped===1?'was':'were')+' left out.' : '';
+    if(!nativeFiles()) {
+      // In a browser each original downloads through the browser's own downloads.
+      for(const asset of items) {
+        const link=h('a',{href:project+'/source-file?'+queryString({asset:asset.id}),download:asset.fileName});
+        document.body.append(link); link.click(); link.remove();
+      }
+      return 'Downloading '+plural(items.length,'source file','source files')+' in the browser. If only one arrives, allow multiple downloads for this site.'+elsewhere;
+    }
+    const reply=await nativeFiles().postMessage({action:'export',items:items.map(asset=>({
+      path:project+'/source-file?'+queryString({asset:asset.id}),name:asset.fileName,bytes:asset.originalBytes}))});
+    return reply?.cancelled ? '' : 'Copying '+plural(reply.started,'source file','source files')+' to '+reply.folder+'. S.A.M. says when it has finished.'+elsewhere;
+  })},'Export to…');
+  const reveal=kind=>act('Finding files…',async()=>{
+    const result=await json(project+'/clip-paths?'+queryString({ids:[...clipBatch.ids].join(','),kind}),{method:'POST'});
+    const lacking=clipBatch.ids.size-result.paths.length;
+    const reply=await nativeFiles().postMessage({action:'reveal',paths:result.paths});
+    const notes=[];
+    if(lacking)notes.push(plural(lacking,'clip has','clips have')+(kind==='proxy'?' no verified proxy':' no source file on record'));
+    if(reply.missing)notes.push(plural(reply.missing,'file is','files are')+' not reachable from this Mac');
+    return (reply.shown ? 'Shown in Finder: '+plural(reply.shown,'file','files')+'.' : 'Nothing to show in Finder.')+(notes.length?' '+notes.join('; ')+'.':'');
+  });
+  const finder=nativeFiles() ? h('details',{class:'batch-finder is-disabled'},
+    h('summary',{'aria-disabled':'true'},'Show in Finder'),
+    h('div',{class:'batch-menu'},
+      h('button',{type:'button',onclick:e=>{e.currentTarget.closest('details').open=false;reveal('source');}},'Show Source'),
+      h('button',{type:'button',onclick:e=>{e.currentTarget.closest('details').open=false;reveal('proxy');}},'Show Proxy'))) : null;
+  finder?.querySelector('summary').addEventListener('click',e=>{if(finder.classList.contains('is-disabled'))e.preventDefault();});
+  // Like a menu: Escape or a click elsewhere closes it.
+  if(finder) {
+    document.addEventListener('click',e=>{if(finder.open && !finder.contains(e.target))finder.open=false;});
+    finder.addEventListener('keydown',e=>{if(e.key==='Escape' && finder.open){e.stopPropagation();finder.open=false;finder.querySelector('summary').focus();}});
+  }
+  const remove=h('button',{type:'button',class:'batch-action',disabled:true,onclick:()=>{
+    const count=clipBatchCount();
+    if(!confirm('Remove '+plural(count,'clip','clips')+' from S.A.M.?\n\nThe files stay on disk and are not moved to the Trash. Later scans leave them out until their folder is added to the project again. Locked clips are kept.'))return;
+    act('Removing…',async()=>{
+      const result=await post('remove-clips');
+      clearClipBatch();
+      await loadClips();
+      return (result.removed ? plural(result.removed,'clip','clips')+' removed from S.A.M.' : 'No clips removed.')+
+        (result.locked ? ' '+plural(result.locked,'locked clip was','locked clips were')+' kept.' : '');
+    });
+  }},'Remove from S.A.M.');
   const generate=h('button',{type:'button',class:'primary batch-generate',disabled:true,onclick:async()=>{
     if(!canSelectClipBatch() || !clipBatchCount() || clipBatch.pending)return;
-    const params=clipBatch.all ? clipBatchParams() : new URLSearchParams({ids:[...clipBatch.ids].join(',')});
-    if(clipBatch.all) {
-      params.set('all','1');
-      if(clipBatch.excluded.size)params.set('exclude',[...clipBatch.excluded].join(','));
-    }
+    const params=clipBatchSelection();
     params.set('front','1');
     clipBatch.pending=true; renderClipBatch();
     message.classList.remove('bad');
@@ -126,10 +312,11 @@ function clipBatchToolbar() {
       message.classList.add('bad'); message.textContent=error.message;
     } finally {clipBatch.pending=false;renderClipBatch();}
   }},'Generate Proxies');
-  return h('div',{id:'clip-batch',class:'clip-batch',role:'group','aria-label':'Clip selection and proxies'},
+  return h('div',{id:'clip-batch',class:'clip-batch',role:'group','aria-label':'Clip selection and actions'},
     h('button',{type:'button',class:'batch-select-all',disabled:true,'aria-keyshortcuts':'Meta+A Control+A',onclick:selectAllClips},'Select All'),
     h('span',{class:'batch-count',role:'status'},'0 selected'),
-    h('button',{type:'button',class:'batch-clear',disabled:true,onclick:clearClipBatch},'Clear Selection'),generate,message);
+    h('button',{type:'button',class:'batch-clear',disabled:true,onclick:clearClipBatch},'Clear Selection'),generate,
+    lock,unlock,exportTo,finder,remove,message);
 }
 document.addEventListener('keydown',event=>{
   if(!canSelectClipBatch() || document.querySelector('.window.clip-selected'))return;
@@ -349,11 +536,16 @@ function addThumbnailScrubbing(poster, asset) {
 }
 function chooseCatalogClip(event,asset,hit) {
   const multiple=event.metaKey || event.ctrlKey;
-  if(multiple && canSelectClipBatch()) {
-    selectClipForBatch(asset.id,true);
+  if(event.shiftKey && canSelectClipBatch()) {
+    selectClipRange(asset.id,multiple);
     return;
   }
-  if(event.detail<2)selectClipForBatch(asset.id,false);
+  if(multiple && canSelectClipBatch()) {
+    selectClipForBatch(asset.id,true);
+    clipBatch.anchor=asset.id;
+    return;
+  }
+  if(event.detail<2){selectClipForBatch(asset.id,false);clipBatch.anchor=asset.id;}
   const scrubSeconds=event.detail>0 ? event.target.closest('.clip-poster')?.dataset.scrubSeconds : undefined;
   if(scrubSeconds!=null) {
     if(event.detail===1)void openClip(asset.id,Number(scrubSeconds),null,{fromScrub:true});
@@ -383,7 +575,8 @@ function clipAvailabilityBadges(asset) {
       ? 'The verified proxy is available.' : 'S.A.M. has verified this proxy. Checking storage availability.');
   }
   else if(asset.mediaKind==='Video')proxy=badge('No proxy','proxy-missing-badge','No verified proxy is registered for this clip.');
-  return [source,proxy];
+  const locked=asset.locked ? badge('Locked','locked-badge','Locked: this clip cannot be removed from S.A.M. and keeps its proxy.') : null;
+  return [source,proxy,locked];
 }
 const clipAvailabilityGroup=asset=>h('span',{class:'clip-availability'},clipAvailabilityBadges(asset));
 function updateClipAvailability(items, catalog=false) {

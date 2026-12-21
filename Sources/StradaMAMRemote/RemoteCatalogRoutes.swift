@@ -274,6 +274,7 @@ extension RemoteAPI {
         } else {
             availability = nil
         }
+        let lockedIDs = try catalog.lockedAssetIDs(ids)
         return assets.map { asset in
             let records = byAsset[asset.id] ?? []
             let best = catalogOnly ? nil : records
@@ -296,6 +297,7 @@ extension RemoteAPI {
             return RemoteAsset(id: asset.id, hasRegisteredProxy: catalogOnly ? !records.isEmpty : nil,
                                sourceOnline: status?.sourceOnline, proxyOnline: proxyOnline,
                                registeredProxyUnavailable: proxyOnline.map { !records.isEmpty && !$0 },
+                               locked: lockedIDs.contains(asset.id) ? true : nil,
                                review: reviews[asset.id], hasPoster: posters[asset.id] != nil, posterRevision: posters[asset.id],
                                isImage: asset.isImage, mediaKind: asset.mediaKind, sourceRevision: asset.editorSourceRevision, fileName: asset.fileName, reelName: asset.reelName,
                                volumeName: asset.volumeName, formatName: asset.formatName,

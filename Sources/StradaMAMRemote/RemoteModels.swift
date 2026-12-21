@@ -27,6 +27,8 @@ public struct RemoteAsset: Codable, Equatable, Sendable {
     public var sourceOnline: Bool? = nil
     public var proxyOnline: Bool? = nil
     public var registeredProxyUnavailable: Bool? = nil
+    /// True when the clip is locked against removal and proxy replacement.
+    public var locked: Bool? = nil
     public var review: ClipReview? = nil
     public var hasPoster: Bool? = nil
     public var posterRevision: String? = nil

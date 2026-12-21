@@ -163,6 +163,23 @@ extension RemoteAPI {
         return mediaResponse(file: file, handle: handle, tag: tag, mime: mime, name: asset.fileName, asset: asset, request: request)
     }
 
+    /// The camera original as a download, opened once and checked against its catalogue record.
+    func serveSourceFile(_ asset: Asset, request: HTTPRequest) -> HTTPResponse {
+        let path = asset.sourcePath
+        let physicalPath = path.hasPrefix("/var/") || path.hasPrefix("/tmp/") ? "/private" + path : path
+        let fd = open(physicalPath, O_RDONLY | O_NOFOLLOW_ANY | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else { return .error(404, "Source offline") }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var metadata = stat()
+        guard fstat(fd, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_size > 0, metadata.st_size == asset.fileSize else { return .error(409, "Source changed; rescan") }
+        let modified = Double(metadata.st_mtimespec.tv_sec) + Double(metadata.st_mtimespec.tv_nsec) / 1e9
+        let file = ServablePath(path: path, size: UInt64(metadata.st_size), modified: modified.bitPattern, inode: metadata.st_ino)
+        let tag = "\"source-\(asset.id)-\(file.size)-\(file.modified)-\(file.inode)\""
+        return mediaResponse(file: file, handle: handle, tag: tag, mime: "application/octet-stream", name: asset.fileName,
+                             asset: asset, request: request, disposition: "attachment")
+    }
+
     func browserPlayback(id: String, request: HTTPRequest, grant: EditorGrant) throws -> HTTPResponse {
         guard let cache = projects?.browserPlayback, let asset = try catalog.asset(id: id), asset.mediaKind == .video
         else { return .error(404, "Video unavailable") }
@@ -246,11 +263,11 @@ extension RemoteAPI {
     }
 
     private func mediaResponse(file: ServablePath, handle: FileHandle?, tag: String, mime: String,
-                               name: String, asset: Asset, request: HTTPRequest) -> HTTPResponse {
+                               name: String, asset: Asset, request: HTTPRequest, disposition: String = "inline") -> HTTPResponse {
         var headers: [(String, String)] = [
             ("Content-Type", mime), ("Accept-Ranges", "bytes"), ("ETag", tag),
             ("Cache-Control", "private, max-age=0"), ("X-Content-Type-Options", "nosniff"),
-            ("Content-Disposition", "inline; filename=\"\(Self.safeName(name))\""),
+            ("Content-Disposition", disposition + "; filename=\"\(Self.safeName(name))\""),
             ("X-Strada-Asset", asset.id),
         ]
         if let revision = asset.editorSourceRevision { headers.append(("X-Strada-Source-Revision", revision)) }

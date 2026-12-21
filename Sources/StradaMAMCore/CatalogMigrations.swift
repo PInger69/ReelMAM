@@ -325,6 +325,20 @@ extension Catalog {
             try db.alter(table: "bin") { t in t.add(column: "folderPath", .text) }
             try db.create(index: "bin_folderPath", on: "bin", columns: ["folderPath"])
         }
+        migrator.registerMigration("v23-clip-lock-and-removal") { db in
+            // A locked clip cannot be removed from the catalogue or have its proxy replaced.
+            // A removed clip's file stays on disk; its path is remembered so scans leave it out.
+            try db.execute(sql: """
+                CREATE TABLE clipLock(
+                    assetID TEXT PRIMARY KEY NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+                    lockedBy TEXT NOT NULL, lockedAt DATETIME NOT NULL
+                );
+                CREATE TABLE removedSource(
+                    path TEXT PRIMARY KEY NOT NULL, fileName TEXT NOT NULL,
+                    removedBy TEXT NOT NULL, removedAt DATETIME NOT NULL
+                );
+                """)
+        }
         return migrator
     }
 }

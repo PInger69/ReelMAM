@@ -387,9 +387,35 @@ final class StudioProjects: @unchecked Sendable {
             let backups = url.appendingPathComponent("Catalog Backups")
             if !FileManager.default.fileExists(atPath: backups.path) { try FileManager.default.createDirectory(at: backups, withIntermediateDirectories: false) }
             let saved = try backup(id, to: backups)
+            pruneBackups(of: id, in: backups, keeping: Self.keptAutomaticBackups)
             try db.write { try $0.execute(sql: "UPDATE project SET previewBackupNote=? WHERE id=?", arguments: [saved.path,id]) }
         } catch {
             try? db.write { try $0.execute(sql: "UPDATE project SET previewBackupNote=? WHERE id=?", arguments: ["Backup needs attention: " + error.localizedDescription,id]) }
+        }
+    }
+
+    /// Automatic backups beside a project's proxies: the newest few are kept, so they never fill the volume.
+    static let keptAutomaticBackups = 3
+
+    /// Removes this project's older automatic backups. Only folders whose Project.json names this project are touched.
+    func pruneBackups(of id: String, in folder: URL, keeping kept: Int) {
+        struct Description: Decodable { struct Project: Decodable { let id: String }; let project: Project }
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey],
+                                                        options: [.skipsHiddenFiles]) else { return }
+        let ours = entries.filter { url in
+            guard url.lastPathComponent.hasPrefix("SAM-Project-"),
+                  let data = try? Data(contentsOf: url.appendingPathComponent("Project.json")),
+                  let description = try? JSONDecoder().decode(Description.self, from: data) else { return false }
+            return description.project.id == id
+        }.sorted {
+            let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return a > b
+        }
+        for old in ours.dropFirst(kept) {
+            try? fm.removeItem(at: old)
+            try? fm.removeItem(at: folder.appendingPathComponent("._" + old.lastPathComponent))
         }
     }
 
@@ -461,6 +487,12 @@ final class StudioProjects: @unchecked Sendable {
             throw CocoaError(.fileReadCorruptFile)
         }
         try snapshot.close()
+        // A full volume hangs writers on network storage: leave room rather than start a copy that cannot finish.
+        let needed = Int64((try? fm.attributesOfItem(atPath: dbPath)[.size] as? Int64) ?? 0) * 2 + 1_000_000_000
+        if let free = try? destination.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity,
+           Int64(free) < needed {
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
         let description = try Description(project: project(id), sources: sources(id))
         try JSONEncoder().encode(description).write(to: local.appendingPathComponent("Project.json"))
         try fm.copyItem(at: local, to: staging)
@@ -636,9 +668,13 @@ final class StudioProjects: @unchecked Sendable {
                     break
                 }
                 guard available() else { throw ProjectError.folder }
+                let removed = try target.removedSourcePaths()
                 for path in files {
                     var poster: (shared: String, local: String)?
-                    if Self.isGeneratedMedia(path, within: prefix) {
+                    if Catalog.isRemoved(path, in: removed) {
+                        // Removed from S.A.M. by someone: the file stays on disk and out of the catalogue.
+                        source.discovered = source.discovered.map { max(0, $0 - 1) }
+                    } else if Self.isGeneratedMedia(path, within: prefix) {
                         // A scan checkpoint created by an older build may still contain this path.
                         source.discovered = source.discovered.map { max(0, $0 - 1) }
                     } else {
@@ -776,6 +812,51 @@ final class StudioProjects: @unchecked Sendable {
             }
         }
         return local
+    }
+}
+
+// MARK: Removing and locking clips
+extension StudioProjects {
+    /// Removes clips from a project's catalogue (never from disk) and drops their queued work.
+    /// A clip whose proxy is rendering right now waits for the render to finish.
+    func removeClips(_ ids: [String], from projectID: String, by person: String) throws -> Catalog.ClipRemoval {
+        _ = try project(projectID)
+        let target = try catalog(projectID)
+        let running = Set(try db.read { db in
+            try String.fetchAll(db, sql: "SELECT assetID FROM previewJob WHERE projectID=? AND state='running'", arguments: [projectID])
+        })
+        guard running.isDisjoint(with: ids) else { throw ProjectError.busy }
+        let result = try target.removeClips(ids, by: person)
+        if !result.removed.isEmpty {
+            try db.write { db in
+                for id in result.removed {
+                    try db.execute(sql: "DELETE FROM previewJob WHERE projectID=? AND assetID=?", arguments: [projectID, id])
+                    try db.execute(sql: "DELETE FROM dialogueJob WHERE projectID=? AND assetID=?", arguments: [projectID, id])
+                }
+            }
+        }
+        return result
+    }
+
+    /// Removes a sidebar entry from S.A.M. A folder takes its clips with it (locked clips stay) and is
+    /// skipped by later scans until it is added again; a bin someone made goes, and its clips stay.
+    func removeBin(_ binID: String, from projectID: String, by person: String) throws -> (removed: Int, locked: Int, folder: Bool) {
+        let target = try catalog(projectID)
+        guard let bin = try target.bins().first(where: { $0.id == binID }) else { throw ProjectError.missing }
+        guard let folder = bin.folderPath else {
+            try target.deleteBin(id: binID)
+            return (0, 0, false)
+        }
+        let prefix = folder == "/" ? "/" : folder + "/"
+        let ids = try target.db.read {
+            try String.fetchAll($0, sql: "SELECT id FROM asset WHERE instr(sourcePath,?)=1", arguments: [prefix])
+        }
+        let result = try removeClips(ids, from: projectID, by: person)
+        try target.rememberRemovedFolder(folder, by: person)
+        for source in try sources(projectID) where source.scanPhase == nil {
+            try target.syncFolderBins(root: source.path)
+        }
+        return (result.removed.count, result.locked.count, true)
     }
 }
 #endif

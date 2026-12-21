@@ -237,12 +237,20 @@ async function signOut() {
 
 // ---- bins ----------------------------------------------------------------
 async function loadBins() { try { state.bins = await json('/v1/bins'); } catch (e) { state.bins = []; } }
+// Folders that hold folders start closed. A click opens one, the next click closes it; kept for this session.
+const openFolders = (() => { try { return new Set(JSON.parse(sessionStorage.getItem('sam.openFolders') || '[]')); } catch { return new Set(); } })();
+function toggleFolder(id) {
+  if (openFolders.has(id)) openFolders.delete(id); else openFolders.add(id);
+  try { sessionStorage.setItem('sam.openFolders', JSON.stringify([...openFolders])); } catch {}
+}
 function drawBins() {
   const side = document.getElementById('side');
   const children = id => state.bins.filter(b => (b.parentID || '') === id);
   const rows = [];
   const item = (label, kind, id, count, depth) => h('div', { class: 'item d' + Math.min(depth, 4) + (!faceView && (!castBin || castBin.saved?.id===id) && state.binId === id ? ' on' : ''), role: 'button', tabindex: '0',
+    'aria-expanded': id && children(id).length ? String(openFolders.has(id)) : null,
     onclick: () => {
+      if (id && children(id).length) toggleFolder(id);
       const saved=state.bins.find(b=>b.id===id);
       if(saved?.castPeople) { enterCastBin(saved); return; }
       if(castBin){closeCastBin(); clearClip(); if(state.me.canNameFaces)refreshFaces();}
@@ -251,7 +259,8 @@ function drawBins() {
       document.querySelector('.toolbar input[type=search]').value='';
       document.querySelector('.toolbar input[type=date]').value='';
       state.binId=id; drawBins(); loadClips();
-    }, onkeydown: e => { if (e.key === 'Enter') e.currentTarget.click(); } },
+    }, onkeydown: e => { if (e.key === 'Enter') e.currentTarget.click(); },
+    oncontextmenu: e => { if (id) sideItemMenu(e, state.bins.find(b => b.id === id)); } },
     icon(kind), h('span', { class: 'name' }, label), count == null ? '' : h('span', { class: 'count' }, count));
   updateWorkspaceNavigation(faceView?'faces':castBin?'cast':'clips');
   if(!state.me.projectName){
@@ -259,21 +268,21 @@ function drawBins() {
     if(!state.me.canManageProjects)rows.push(h('button',{class:'item'+(castBin && !castBin.saved?' on':''),onclick:()=>enterCastBin()},icon('smart'),'Cast bins'));
   }
   if (!state.me.projectName && !state.me.canManageProjects && state.me.canNameFaces) rows.push(h('button', {class:'item' + (faceView ? ' on' : ''), onclick: () => setFaceView(true)}, 'Find faces'));
-  const walk = (parent, depth) => children(parent).forEach(b => { rows.push(item(b.name, b.isSmart ? 'smart' : 'folder', b.id, b.count, depth)); walk(b.id, depth + 1); });
+  const walk = (parent, depth) => children(parent).forEach(b => { rows.push(item(b.name, b.isSmart ? 'smart' : 'folder', b.id, b.count, depth)); if (openFolders.has(b.id)) walk(b.id, depth + 1); });
   const tops = children('');
   // Folders mirror the project's source folders on disk and are kept up to date by each scan;
   // Bins are the ones people make.
   const section = (title, list) => {
     if (!list.length) return;
     rows.push(h('h3', {}, title));
-    list.forEach(b => { rows.push(item(b.name, b.isSmart ? 'smart' : 'folder', b.id, b.count, 0)); walk(b.id, 1); });
+    list.forEach(b => { rows.push(item(b.name, b.isSmart ? 'smart' : 'folder', b.id, b.count, 0)); if (openFolders.has(b.id)) walk(b.id, 1); });
   };
   // The folder tree sits directly under the open project's name and follows the disk. A project with
   // one root folder shows that folder's contents, so the project name is not repeated beneath itself.
-  const walkInto = (list, parent, depth) => children(parent).forEach(b => { list.push(item(b.name, b.isSmart ? 'smart' : 'folder', b.id, b.count, depth)); walkInto(list, b.id, depth + 1); });
+  const walkInto = (list, parent, depth) => children(parent).forEach(b => { list.push(item(b.name, b.isSmart ? 'smart' : 'folder', b.id, b.count, depth)); if (openFolders.has(b.id)) walkInto(list, b.id, depth + 1); });
   const topFolders = tops.filter(b => b.isFolder), folderRows = [];
   if (topFolders.length === 1 && children(topFolders[0].id).length) walkInto(folderRows, topFolders[0].id, 1);
-  else topFolders.forEach(b => { folderRows.push(item(b.name, 'folder', b.id, b.count, 1)); walkInto(folderRows, b.id, 2); });
+  else topFolders.forEach(b => { folderRows.push(item(b.name, 'folder', b.id, b.count, 1)); if (openFolders.has(b.id)) walkInto(folderRows, b.id, 2); });
   const currentProject = document.querySelector('.workspace-project.is-current');
   let projectFolders = document.getElementById('project-folders');
   if (currentProject) {

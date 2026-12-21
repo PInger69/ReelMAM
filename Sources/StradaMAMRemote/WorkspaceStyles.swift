@@ -177,6 +177,22 @@ td.num { color:var(--secondary); }
 .clip-batch button {height:27px;}
 .clip-batch .batch-count {color:var(--secondary);font-variant-numeric:tabular-nums;}
 .clip-batch .batch-message:empty {display:none;}
+/* Show in Finder: a button that opens its two choices beneath it. */
+.batch-finder {position:relative;}
+.batch-finder summary {display:flex;align-items:center;gap:6px;height:27px;padding:0 11px;border-radius:6px;background:var(--control);
+  box-shadow:0 0 0 .5px var(--control-edge), 0 1px 1.5px rgba(0,0,0,.14);white-space:nowrap;list-style:none;cursor:default;}
+.batch-finder summary::-webkit-details-marker {display:none;}
+.batch-finder summary::after {content:'';width:5px;height:5px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:translateY(-2px) rotate(45deg);}
+.batch-finder.is-disabled summary {opacity:.45;}
+.batch-menu {position:absolute;z-index:5;top:calc(100% + 4px);left:0;display:grid;gap:4px;padding:5px;border-radius:8px;
+  background:var(--window);box-shadow:0 0 0 .5px var(--control-edge), var(--shadow);}
+.batch-menu button {width:100%;text-align:left;}
+.side-menu {position:fixed;top:auto;z-index:50;min-width:180px;}
+.clip-marquee {position:fixed;z-index:40;pointer-events:none;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 15%,transparent);border-radius:2px;}
+.locked-badge {color:var(--secondary);border-color:currentColor;}
+/* A folder that holds folders opens and closes; the chevron says which. */
+.item[aria-expanded]::after {content:'';flex:none;width:5px;height:5px;margin-left:4px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:rotate(-45deg);opacity:.7;}
+.item[aria-expanded="true"]::after {transform:rotate(45deg);}
 .cast-bin-open .clip-batch,.people-open .clip-batch {display:none;}
 #main tr.clip-batch-selected td,#main .clip-tile.clip-batch-selected {background:color-mix(in srgb,var(--accent) 15%,var(--window));}
 .cast-bin-open .layout-switch,.people-open .review-toolbar {display:none;}

@@ -144,8 +144,13 @@ final class ProjectPreviews: @unchecked Sendable {
                 """, arguments: StatementArguments([includeMountedMOV]) + selectionArgs)
         }
         if assetID != nil && candidates.isEmpty { throw ProjectError.missing }
+        let locked = try catalog.lockedAssetIDs(candidates.map(\.id))
         let eligible = try candidates.filter { asset in
             guard asset.mediaKind == .video else { return false }
+            // A locked clip keeps the proxy it has; one without a proxy may still get its first.
+            if locked.contains(asset.id), try catalog.proxies(forAsset: asset.id).contains(where: {
+                $0.status == .ready && $0.mismatch == nil && FileManager.default.isReadableFile(atPath: $0.path)
+            }) { return false }
             if projectVideos != nil, asset.fingerprint == nil || asset.durationFrames <= 0 || asset.width <= 0 || asset.height <= 0 { return false }
             if !includeMountedMOV, assetID == nil, let daily = dailies[asset.id], FileManager.default.isReadableFile(atPath: daily) { return false }
             // A camera RAW proxy made before colour management is out of date and is made again in Rec.709.

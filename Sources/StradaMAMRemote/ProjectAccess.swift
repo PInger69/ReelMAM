@@ -17,6 +17,26 @@ extension StudioProject {
 }
 
 extension RemoteAPI {
+    /// The clips a project action applies to: `ids=…`, or `all=1` with the clip filters, search and `exclude=…`.
+    func selectedClips(_ q: [String: String], project: StudioProject, registry: StudioProjects) throws -> [Asset] {
+        let projectCatalog = try registry.catalog(project.id)
+        let selected: [Asset]
+        if let all = q["all"] {
+            guard all == "1", q["ids"] == nil else { throw ProjectError.invalid }
+            let excluded = Set((q["exclude"] ?? "").split(separator: ",").map(String.init))
+            guard excluded.allSatisfy({ UUID(uuidString: $0) != nil }) else { throw ProjectError.invalid }
+            let scoped = RemoteAPI(catalog: projectCatalog, grants: grants, proxyRoots: [], delivery: delivery, audit: audit)
+            let hits = try q["q"].flatMap { $0.isEmpty ? nil : try projectCatalog.searchResults($0, limit: 5000).hits }
+            selected = try scoped.matchingAssets(q, offset: 0, limit: Int.max, hits: hits).assets.filter { !excluded.contains($0.id) }
+        } else {
+            let ids = Set((q["ids"] ?? "").split(separator: ",").map(String.init))
+            guard q["exclude"] == nil, !ids.isEmpty, ids.allSatisfy({ UUID(uuidString: $0) != nil }) else { throw ProjectError.invalid }
+            selected = try projectCatalog.db.read { try Asset.fetchAll($0, keys: ids) }
+            guard selected.count == ids.count else { throw ProjectError.missing }
+        }
+        return selected
+    }
+
     // Called only after authentication. Legacy and project grants use separate catalogs.
     func projectRoute(_ path: [String], _ request: HTTPRequest, grant: EditorGrant, token: String) throws -> HTTPResponse {
         if let id = grant.accountID {
@@ -183,6 +203,14 @@ extension RemoteAPI {
                                  metadataFolder: registry.directory.path, proxyFolder: project.managedPreviewRoot ?? proxyRoots.first ?? "",
                                  canManageStorage: storageAllowed, sourceRoots: try accountID.flatMap { try accountService?.users.sourceRoots(for: $0) } ?? []))
         }
+        if path.count == 2, path[1] == "source-file", request.method == "GET" {
+            // Export to…: the original itself, for the project's owner, as a download.
+            guard let id = q["asset"], UUID(uuidString: id) != nil,
+                  let asset = try registry.catalog(project.id).asset(id: id) else { return .error(404, "Clip unavailable") }
+            guard try registry.sources(project.id).contains(where: { asset.sourcePath.hasPrefix($0.path == "/" ? "/" : $0.path + "/") })
+            else { return .error(404, "Source outside project") }
+            return serveSourceFile(asset, request: request)
+        }
         guard path.count == 2, request.method == "POST" else { return .error(405, "use the project controls") }
         var sourcePath = q["path"]
         if let accountID, let service = accountService, try service.users.user(accountID)?.email != service.ownerEmail {
@@ -236,7 +264,11 @@ extension RemoteAPI {
                 guard let url = choose("Add Source Folder") else { return json(FolderReply(results: [], cancelled: true)) }
                 picked = [url]
             } else { throw ProjectError.folder }
-            return json(FolderReply(results: try registry.addFolders(picked, to: project.id), cancelled: false))
+            let results = try registry.addFolders(picked, to: project.id)
+            // Adding a folder again is how removed clips come back: the next scan catalogues them.
+            let projectCatalog = try registry.catalog(project.id)
+            for result in results where result.status != "failed" { try projectCatalog.restoreRemovedSources(under: result.path) }
+            return json(FolderReply(results: results, cancelled: false))
         case "remove-folder":
             return json(["removedClips": try registry.removeFolder(q["source"] ?? "", from: project.id)])
         case "backup":
@@ -262,27 +294,36 @@ extension RemoteAPI {
             guard let root = try project.managedPreviewRoot ?? registry.ensurePreviewRoot(project) else {
                 return .error(409, "Choose managed proxy storage in Project Settings before generating proxies.")
             }
-            let projectCatalog = try registry.catalog(project.id)
-            let selected: [Asset]
-            if let all = q["all"] {
-                guard all == "1", q["ids"] == nil else { throw ProjectError.invalid }
-                let excluded = Set((q["exclude"] ?? "").split(separator: ",").map(String.init))
-                guard excluded.allSatisfy({ UUID(uuidString: $0) != nil }) else { throw ProjectError.invalid }
-                let scoped = RemoteAPI(catalog: projectCatalog, grants: grants, proxyRoots: [], delivery: delivery, audit: audit)
-                let hits = try q["q"].flatMap { $0.isEmpty ? nil : try projectCatalog.searchResults($0, limit: 5000).hits }
-                selected = try scoped.matchingAssets(q, offset: 0, limit: Int.max, hits: hits).assets.filter { !excluded.contains($0.id) }
-            } else {
-                let ids = Set((q["ids"] ?? "").split(separator: ",").map(String.init))
-                guard q["exclude"] == nil, !ids.isEmpty, ids.allSatisfy({ UUID(uuidString: $0) != nil }) else { throw ProjectError.invalid }
-                selected = try projectCatalog.db.read { try Asset.fetchAll($0, keys: ids) }
-                guard selected.count == ids.count else { throw ProjectError.missing }
-            }
+            let selected = try selectedClips(q, project: project, registry: registry)
             let queued = try registry.previews.enqueue(project: project.id, assetID: nil, root: root,
                                                        registry: registry, projectVideos: selected)
             // Clips someone asks for by hand go ahead of the automatic queue.
             if q["front"] == "1" { try registry.previews.moveToFront(project: project.id, assetIDs: selected.map(\.id)) }
             let pending = try registry.previews.pendingCount(project: project.id, assetIDs: selected.map(\.id))
             return json(["queued": queued, "alreadyQueued": max(0, pending - queued)])
+        case "remove-clips":
+            let removal = try registry.removeClips(try selectedClips(q, project: project, registry: registry).map(\.id),
+                                                   from: project.id, by: grant.name)
+            return json(["removed": removal.removed.count, "locked": removal.locked.count])
+        case "remove-bin":
+            guard let bin = q["bin"], !bin.isEmpty else { throw ProjectError.invalid }
+            let removal = try registry.removeBin(bin, from: project.id, by: grant.name)
+            return json(["removed": removal.removed, "locked": removal.locked, "folder": removal.folder ? 1 : 0])
+        case "lock-clips":
+            guard let value = q["locked"], ["0","1"].contains(value) else { throw ProjectError.invalid }
+            let ids = try selectedClips(q, project: project, registry: registry).map(\.id)
+            return json(["changed": try registry.catalog(project.id).setLocked(ids, locked: value == "1", by: grant.name)])
+        case "clip-paths":
+            // Where the selected files sit on the host, for Show in Finder in the desktop app.
+            guard let kind = q["kind"], ["source","proxy"].contains(kind), q["all"] == nil else { throw ProjectError.invalid }
+            let projectCatalog = try registry.catalog(project.id)
+            var paths: [String] = []
+            for asset in try selectedClips(q, project: project, registry: registry).prefix(500) {
+                if kind == "source" { paths.append(asset.sourcePath); continue }
+                if let proxy = try projectCatalog.proxies(forAsset: asset.id)
+                    .first(where: { $0.status == .ready && $0.mismatch == nil }) { paths.append(proxy.path) }
+            }
+            return json(["paths": paths])
         case "scan":
             try registry.startScan(project: project.id, sourceID: q["source"] ?? "")
         case "invite":

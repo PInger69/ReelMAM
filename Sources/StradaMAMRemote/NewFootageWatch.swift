@@ -129,7 +129,9 @@ final class NewFootageWatch: @unchecked Sendable {
                                               projectVideos: videos, automatic: true)
             state.awaitingProxies.remove(project.id)
         }
+        // A file someone removed from S.A.M. is not new footage.
         let catalogued = try catalog.db.read { try String.fetchSet($0, sql: "SELECT sourcePath FROM asset") }
+        let removed = try catalog.removedSourcePaths()
         let alreadySeen = Set((state.seen[project.id] ?? []).map(\.path))
         var fresh: [NewFootageEntry] = []
         let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
@@ -137,7 +139,7 @@ final class NewFootageWatch: @unchecked Sendable {
                                          options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return }
         for case let url as URL in walker where FormatIdentity.importableExtensions.contains(url.pathExtension.lowercased()) {
             let path = url.path
-            if catalogued.contains(path) || alreadySeen.contains(path) { continue }
+            if catalogued.contains(path) || alreadySeen.contains(path) || Catalog.isRemoved(path, in: removed) { continue }
             guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
                   let modified = values.contentModificationDate, now.timeIntervalSince(modified) >= Self.settleTime else { continue }
             fresh.append(NewFootageEntry(path: path, bytes: Int64(values.fileSize ?? 0), firstSeen: now))

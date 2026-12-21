@@ -138,6 +138,14 @@ public struct FormatIdentity: Hashable, Sendable {
         self.decodePath = decodePath
     }
 
+    /// Camera RAW that no bundled decoder opens but DaVinci Resolve does. The host renders a Rec.709 proxy of
+    /// these in Resolve and never streams the original to a browser. Matched against the start of `formatName`.
+    public static let resolveRenderedRAW = ["Sony X-OCN", "ARRIRAW"]
+
+    public static func isResolveRenderedRAW(formatName: String) -> Bool {
+        resolveRenderedRAW.contains { formatName.hasPrefix($0) }
+    }
+
     /// Camera RAW and other formats recognised by extension alone.
     private static let byExtension: [String: FormatIdentity] = [
         "braw": .init(name: "Blackmagic RAW", decodePath: .blackmagicRAW),

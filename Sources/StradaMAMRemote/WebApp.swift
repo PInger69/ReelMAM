@@ -554,6 +554,8 @@ window.addEventListener('popstate',e=>{
 });
 document.addEventListener('keydown',e=>{ if(e.key==='Escape' && playerReturn){e.preventDefault();returnToBin();} });
 
+// Camera RAW that only Resolve decodes; keep in step with FormatIdentity.resolveRenderedRAW.
+const resolveRenderedRAW = a => ['Sony X-OCN','ARRIRAW'].some(p => (a.formatName || '').startsWith(p));
 async function openClip(id, moment = null, rangeEnd = null, options = {}) {
   const {similarResults, refreshedDetail, fromScrub = false} = options;
   const version = ++detailVersion;
@@ -755,9 +757,11 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
       playable ? playbackLabel : null,
       h('div',{class:'row'}, h('button',{class:'expand-player',onclick:()=>expandPlayer(id,start)},'Open player'), findSimilar),
       d.registeredProxyUnavailable ? h('div',{class:'bad'},'Proxy unavailable · check managed storage') : null,
-      !playable && !d.registeredProxyUnavailable && a.formatName.startsWith('Sony X-OCN') ?
-        h('p',{class:'dim'},'This X-OCN clip needs a matched daily or a registered proxy for browser playback.') : null,
-      selectedProject && state.me.canManageProjects && !a.proxy && a.formatName.startsWith('Sony X-OCN') ?
+      !playable && !d.registeredProxyUnavailable && resolveRenderedRAW(a) ?
+        h('p',{class:'dim'},a.formatName.startsWith('Sony X-OCN') ?
+          'This X-OCN clip needs a matched daily or a registered proxy for browser playback.' :
+          'This camera RAW clip needs a registered proxy for browser playback.') : null,
+      selectedProject && state.me.canManageProjects && !a.proxy && resolveRenderedRAW(a) ?
         h('button',{onclick:async e=>{
           const button=e.currentTarget; button.disabled=true;
           try {

@@ -95,6 +95,11 @@ final class ProjectPreviews: @unchecked Sendable {
         }
     }
 
+    /// SQL that selects the camera RAW only Resolve renders, from the shared list in `FormatIdentity`.
+    static let resolveRenderedRAWMatch = FormatIdentity.resolveRenderedRAW
+        .map { "a.formatName LIKE '" + $0.replacingOccurrences(of: "'", with: "''") + "%'" }
+        .joined(separator: " OR ")
+
     func enqueue(project id: String, assetID: String?, root: String, registry: StudioProjects,
                  includeMountedMOV: Bool = false, retry: FailedRetry? = nil, projectVideos: [Asset]? = nil,
                  automatic: Bool = false) throws -> Int {
@@ -133,7 +138,7 @@ final class ProjectPreviews: @unchecked Sendable {
             try Asset.fetchAll(db, sql: """
                 SELECT a.* FROM asset a WHERE a.fingerprint IS NOT NULL
                   AND (CASE WHEN ? THEN instr(a.sourcePath,'/Volumes/SAM/')=1 AND lower(a.sourcePath) LIKE '%.mov'
-                            ELSE a.formatName LIKE 'Sony X-OCN%' END)
+                            ELSE (\(Self.resolveRenderedRAWMatch)) END)
                   AND \(selection)
                 ORDER BY a.fileName,a.id
                 """, arguments: StatementArguments([includeMountedMOV]) + selectionArgs)

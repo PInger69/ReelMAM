@@ -133,7 +133,7 @@ extension RemoteAPI {
                                       dailyPreviewName: daily.flatMap { FileManager.default.isReadableFile(atPath: $0.sourcePath) ? $0.fileName : nil },
                                       originalPlaybackType: summary.proxy == nil && canPreviewOriginal ? Self.browserVideoType(asset) : nil,
                                       canPrepareBrowserPlayback: projects != nil && asset.mediaKind == .video &&
-                                        (summary.proxy != nil || (canPreviewOriginal && (daily != nil || !asset.formatName.hasPrefix("Sony X-OCN")))),
+                                        (summary.proxy != nil || (canPreviewOriginal && (daily != nil || !FormatIdentity.isResolveRenderedRAW(formatName: asset.formatName)))),
                                       transcription: try transcriptionStatus(for: asset, hasTranscript: !transcript.isEmpty)))
     }
 

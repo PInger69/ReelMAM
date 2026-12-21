@@ -24,6 +24,9 @@ import Testing
         var xocn = Asset(sourcePath: "/Volumes/SAM/BTU/C0001.mxf")
         xocn.formatName = "Sony X-OCN XT"
         #expect(ResolvePreviewEncoder.isCameraRAW(xocn))
+        var arri = Asset(sourcePath: "/Volumes/XR/ARRI-RAW/A_0001C003_240322_112958_a1BYH.mxf")
+        arri.formatName = "ARRIRAW (MXF)"
+        #expect(ResolvePreviewEncoder.isCameraRAW(arri))
         #expect(!ResolvePreviewEncoder.isCameraRAW(Asset(sourcePath: "/Volumes/SAM/BTU/FWQL0024.MOV")))
         let folder = "/Volumes/SAM_CACHE/Projects/Untitled/Proxies/Remote/remoteHEVC/ID/"
         #expect(ResolvePreviewEncoder.hasEditorialColorProfile(path: folder + "rev-" + ResolvePreviewEncoder.editorialColorProfile + "/clip.mov"))

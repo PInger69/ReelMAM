@@ -178,7 +178,7 @@ extension RemoteAPI {
             guard canPreviewOriginal else { return .error(404, "Playback unavailable") }
             if projectOwner == nil && grant.initials == nil { return .error(428, "Choose your initials first") }
             let daily = request.query["input"] == "daily"
-            guard daily || !asset.formatName.hasPrefix("Sony X-OCN") else { return .error(409, "Prepare this RAW clip in Resolve.") }
+            guard daily || !FormatIdentity.isResolveRenderedRAW(formatName: asset.formatName) else { return .error(409, "Prepare this RAW clip in Resolve.") }
             source = try serveOriginal(id: id, daily: daily, request: read, reviewInput: true)
         default: return .error(400, "Unknown playback source")
         }

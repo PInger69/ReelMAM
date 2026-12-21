@@ -474,6 +474,11 @@ func found(_ resolution: SourceResolution) -> Found { Found(resolution.asset?.id
         #expect(id("mxf", "h264", vendor: "Sony") == FormatIdentity(name: "H.264 / AVC", decodePath: .ffmpeg))
         #expect(id("mp4", "hevc", vendor: "Sony") == FormatIdentity(name: "H.265 / HEVC", decodePath: .avFoundation))
         #expect(id("mxf", vendor: "ARRI") == FormatIdentity(name: "ARRIRAW (MXF)", decodePath: .unsupported))
+        // Resolve renders X-OCN and ARRIRAW to proxies; nothing streams those originals.
+        #expect(FormatIdentity.isResolveRenderedRAW(formatName: id("mxf", vendor: "ARRI").name))
+        #expect(FormatIdentity.isResolveRenderedRAW(formatName: "Sony X-OCN ST"))
+        #expect(!FormatIdentity.isResolveRenderedRAW(formatName: "Apple ProRes 422 HQ"))
+        #expect(!FormatIdentity.isResolveRenderedRAW(formatName: "Blackmagic RAW"))
         #expect(id("braw").decodePath == .blackmagicRAW)
         #expect(id("R3D").name == "REDCODE RAW")
         #expect(id("crm").name == "Canon Cinema RAW Light")

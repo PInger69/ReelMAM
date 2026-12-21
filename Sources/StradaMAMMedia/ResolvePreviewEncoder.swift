@@ -35,7 +35,7 @@ public final class ResolvePreviewEncoder {
     /// Camera RAW that Resolve decodes with its own RAW decoder, by catalogued format or by extension.
     /// The same list decides the colour route and whether an existing proxy is current.
     public static func isCameraRAW(_ asset: Asset) -> Bool {
-        asset.formatName.hasPrefix("Sony X-OCN") || asset.formatName.hasPrefix("Blackmagic RAW") ||
+        FormatIdentity.isResolveRenderedRAW(formatName: asset.formatName) || asset.formatName.hasPrefix("Blackmagic RAW") ||
             URL(fileURLWithPath: asset.sourcePath).pathExtension.lowercased() == "braw"
     }
 
@@ -304,7 +304,7 @@ public final class ResolvePreviewEncoder {
 
     /// Whether an original is rendered from where it sits instead of from an SSD working copy.
     /// The answer depends only on location: an original on the NEXIS SAM workspace whose proxy goes to SAM_CACHE is
-    /// read in place, whatever its format (MOV, Blackmagic RAW, Sony X-OCN). Anything else is staged on the worker SSD.
+    /// read in place, whatever its format (MOV, Blackmagic RAW, Sony X-OCN, ARRIRAW). Anything else is staged on the worker SSD.
     /// `make` still confirms both paths are the real ATMOS mounts before it reads.
     public static func readsInPlace(sourcePath: String, managedRoot: String) -> Bool {
         sourcePath.hasPrefix("/Volumes/SAM/") &&

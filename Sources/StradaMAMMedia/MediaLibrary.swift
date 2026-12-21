@@ -180,7 +180,7 @@ public struct MediaLibrary: Sendable {
         if var asset = probed.asset {
             if asset.fileSize == 0 { asset.fileSize = size }
             asset.fingerprint = fingerprint
-            return try catalog.save(SonyMXFMetadata.enriched(asset))
+            return try catalog.save(MXFPictureDescriptor.enriched(SonyMXFMetadata.enriched(asset)))
         }
         // The container could not be read at all, or exposes no picture stream.
         guard FormatIdentity.importableExtensions.contains(ext.lowercased()) else { throw MediaError.noVideoStream(path) }
@@ -189,7 +189,7 @@ public struct MediaLibrary: Sendable {
                           container: ext.lowercased(), formatName: identity.name, scan: .unknown)
         asset.fingerprint = fingerprint
         asset.detectedMediaKind = asset.mediaKind
-        return try catalog.save(SonyMXFMetadata.enriched(asset))
+        return try catalog.save(MXFPictureDescriptor.enriched(SonyMXFMetadata.enriched(asset)))
     }
 
     // MARK: Missing originals

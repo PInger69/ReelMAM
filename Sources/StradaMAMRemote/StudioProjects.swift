@@ -749,7 +749,7 @@ final class StudioProjects: @unchecked Sendable {
         }), !MediaLibrary.needsContainerTimingProbe(cached),
             cached.detectedMediaKind != nil || cached.isImage
                 || (cached.width > 0 && !["mjpeg","png","jpeg"].contains(cached.videoCodec?.lowercased() ?? "")) {
-            let refreshed = SonyMXFMetadata.enriched(cached)
+            let refreshed = MXFPictureDescriptor.enriched(SonyMXFMetadata.enriched(cached))
             return refreshed == cached ? cached : try shared.save(refreshed)
         }
         let asset = try await library.importFile(at: url.path)

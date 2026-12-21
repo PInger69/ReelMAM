@@ -13,7 +13,10 @@ public struct SearchHit: Hashable, Sendable {
 
 /// The SQLite-backed media catalog. One file holds assets, proxies, markers and all AI metadata.
 public final class Catalog: Sendable {
-    public let db: DatabaseQueue
+    /// A pool on disk, so reads (opening a folder, listing clips) run while a long write such as a
+    /// folder removal or a scan is in progress, instead of waiting behind it. In-memory and
+    /// read-only catalogues use a plain queue.
+    public let db: any DatabaseWriter
 
     public init(path: String) throws {
         var configuration = Configuration()
@@ -22,16 +25,30 @@ public final class Catalog: Sendable {
         // The MAM app, the ingest app and the ingest client can all have one library open at
         // once: a writer waits for another to finish rather than failing with "database is locked".
         configuration.busyMode = .timeout(15)
+        configuration.maximumReaderCount = 4
         configuration.prepareDatabase { db in
-            try db.execute(sql: """
-                PRAGMA journal_mode = WAL;
-                PRAGMA synchronous = NORMAL;
-                PRAGMA cache_size = -262144;
-                PRAGMA mmap_size = 1073741824;
-                PRAGMA temp_store = MEMORY;
-                """)
+            if db.configuration.readonly {
+                // Reader connections of the pool: the writer has set WAL; a smaller page cache each.
+                try db.execute(sql: """
+                    PRAGMA cache_size = -65536;
+                    PRAGMA mmap_size = 1073741824;
+                    PRAGMA temp_store = MEMORY;
+                    """)
+            } else {
+                try db.execute(sql: """
+                    PRAGMA journal_mode = WAL;
+                    PRAGMA synchronous = NORMAL;
+                    PRAGMA cache_size = -262144;
+                    PRAGMA mmap_size = 1073741824;
+                    PRAGMA temp_store = MEMORY;
+                    """)
+            }
         }
+        #if os(Linux)
         db = try DatabaseQueue(path: path, configuration: configuration)
+        #else
+        db = try DatabasePool(path: path, configuration: configuration)
+        #endif
         try Self.migrator.migrate(db)
     }
 

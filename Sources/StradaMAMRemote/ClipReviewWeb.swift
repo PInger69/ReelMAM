@@ -193,11 +193,30 @@ function sideItemMenu(event,bin) {
   document.addEventListener('keydown',escape,true);
   menu.querySelector('button').focus();
 }
+// Asks in the page rather than through confirm(): the desktop app shows confirm() as a native alert,
+// and the click that answered it reached the clip under the alert. Resolves true for the action.
+function askConfirm(title,detail,action) {
+  return new Promise(resolve=>{
+    const back=document.activeElement;
+    const ok=h('button',{class:'primary',value:'ok'},action);
+    const dialog=h('dialog',{class:'workspace-app-settings',role:'alertdialog','aria-labelledby':'ask-confirm-title','aria-describedby':'ask-confirm-detail'},
+      h('h2',{id:'ask-confirm-title'},title),h('p',{id:'ask-confirm-detail',class:'dim'},detail),
+      h('form',{method:'dialog'},h('button',{value:'cancel'},'Cancel'),ok));
+    dialog.addEventListener('close',()=>{
+      dialog.remove();
+      back?.focus?.();
+      resolve(dialog.returnValue==='ok');
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    ok.focus();
+  });
+}
 async function removeSideItem(bin) {
-  const question=bin.isFolder
-    ? 'Remove the folder “'+bin.name+'” from S.A.M.?\n\nIts clips leave S.A.M. The files stay on disk and are not moved to the Trash. Later scans skip this folder until it is added to the project again. Locked clips are kept.'
-    : 'Remove the bin “'+bin.name+'”?\n\nIts clips stay in S.A.M.';
-  if(!confirm(question))return;
+  const asked=bin.isFolder
+    ? await askConfirm('Remove the folder “'+bin.name+'” from S.A.M.?','Its clips leave S.A.M. The files stay on disk and are not moved to the Trash. Later scans skip this folder until it is added to the project again. Locked clips are kept.','Remove')
+    : await askConfirm('Remove the bin “'+bin.name+'”?','Its clips stay in S.A.M.','Remove');
+  if(!asked)return;
   const message=document.querySelector('#clip-batch .batch-message');
   message?.classList.remove('bad');
   // The entry leaves the sidebar at once; a large folder can take a while on the host.
@@ -292,9 +311,9 @@ function clipBatchToolbar() {
     document.addEventListener('click',e=>{if(finder.open && !finder.contains(e.target))finder.open=false;});
     finder.addEventListener('keydown',e=>{if(e.key==='Escape' && finder.open){e.stopPropagation();finder.open=false;finder.querySelector('summary').focus();}});
   }
-  const remove=h('button',{type:'button',class:'batch-action',disabled:true,onclick:()=>{
+  const remove=h('button',{type:'button',class:'batch-action',disabled:true,onclick:async()=>{
     const count=clipBatchCount();
-    if(!confirm('Remove '+plural(count,'clip','clips')+' from S.A.M.?\n\nThe files stay on disk and are not moved to the Trash. Later scans leave them out until their folder is added to the project again. Locked clips are kept.'))return;
+    if(!await askConfirm('Remove '+plural(count,'clip','clips')+' from S.A.M.?','The files stay on disk and are not moved to the Trash. Later scans leave them out until their folder is added to the project again. Locked clips are kept.','Remove'))return;
     act('Removing…',async()=>{
       const result=await post('remove-clips');
       clearClipBatch();

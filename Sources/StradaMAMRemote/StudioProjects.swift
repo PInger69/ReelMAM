@@ -889,7 +889,9 @@ extension StudioProjects {
                     .filter(sql: "path = ? OR instr(path, ?) = 1", arguments: [folder, prefix]).deleteAll(db)
             }
         }
-        for source in try sources(projectID) where source.scanPhase == nil {
+        // Only the sources around the removed folder change; re-filing every source made removal slow.
+        for source in try sources(projectID) where source.scanPhase == nil
+            && (folder == source.path || folder.hasPrefix(source.path == "/" ? "/" : source.path + "/")) {
             try target.syncFolderBins(root: source.path)
         }
         return (result.removed.count, result.locked.count, true)

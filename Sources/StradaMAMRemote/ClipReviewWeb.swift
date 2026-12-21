@@ -200,6 +200,13 @@ async function removeSideItem(bin) {
   if(!confirm(question))return;
   const message=document.querySelector('#clip-batch .batch-message');
   message?.classList.remove('bad');
+  // The entry leaves the sidebar at once; a large folder can take a while on the host.
+  const gone=new Set([bin.id]);
+  for(let grew=true;grew;){grew=false;for(const b of state.bins)if(b.parentID && gone.has(b.parentID) && !gone.has(b.id)){gone.add(b.id);grew=true;}}
+  state.bins=state.bins.filter(b=>!gone.has(b.id));
+  if(gone.has(state.binId))state.binId='';
+  drawBins();
+  if(message)message.textContent='Removing “'+bin.name+'” from S.A.M.…';
   try {
     const result=await json('/v1/projects/'+encodeURIComponent(selectedProject)+'/remove-bin?'+queryString({bin:bin.id}),{method:'POST'});
     await loadBins();
@@ -212,6 +219,7 @@ async function removeSideItem(bin) {
     if(after)after.textContent=text;
   } catch(error) {
     if(error instanceof AuthError)return signedOut();
+    await loadBins(); drawBins();
     if(message){message.classList.add('bad');message.textContent=error.message;} else alert(error.message);
   }
 }

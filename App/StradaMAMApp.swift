@@ -2,14 +2,24 @@ import StradaMAMCore
 import StradaMAMRemote
 import SwiftUI
 
-/// Holds the quit until background work on shared storage has returned. The Avid NEXIS driver
-/// leaves a process stuck "exiting" until the Mac restarts if it ends mid-call on a NEXIS volume.
+extension Notification.Name {
+    /// Posted on the main thread when S.A.M. begins quitting; players let go of their media.
+    static let samWillQuit = Notification.Name("SAMWillQuit")
+}
+
+/// Holds the quit until every read of shared storage has returned. Tested on SAM HOST Prime: a
+/// process that exits while a thread is inside a NEXIS read is left stuck "exiting" until the Mac
+/// restarts (Force Quit cannot end it, and it keeps the host's port); one whose reads have
+/// returned exits cleanly. Readers stop at their next step once quitting begins.
 final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard HostQuiesce.running > 0 || !HostQuiesce.isStopping else { return .terminateNow }
+        if HostQuiesce.isStopping && HostQuiesce.running == 0 { return .terminateNow }
+        NotificationCenter.default.post(name: .samWillQuit, object: nil)
         DispatchQueue.global(qos: .userInitiated).async {
             let began = Date()
             let stopped = HostQuiesce.stop(waitingUpTo: 20)
+            // Players and image readers release their files asynchronously after they are told to stop.
+            Thread.sleep(forTimeInterval: 0.5)
             NSLog("S.A.M. quit: background storage work %@ after %.1fs", stopped ? "stopped" : "still running",
                   Date().timeIntervalSince(began))
             DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) }

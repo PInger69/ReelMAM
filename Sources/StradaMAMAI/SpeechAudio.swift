@@ -185,8 +185,11 @@ struct SpeechAudio: @unchecked Sendable {
         guard reader.canAdd(output) else { throw AnalysisError.audioExportFailed }
         reader.add(output)
         guard reader.startReading() else { throw reader.error ?? AnalysisError.audioExportFailed }
+        // Quitting stops the read between buffers, so no read of shared storage is in flight at exit.
+        defer { if reader.status == .reading { reader.cancelReading() } }
         var scratch = [Float]()
         while let buffer = output.copyNextSampleBuffer() {
+            try HostQuiesce.check()
             guard let description = CMSampleBufferGetFormatDescription(buffer),
                   let stream = CMAudioFormatDescriptionGetStreamBasicDescription(description),
                   let block = CMSampleBufferGetDataBuffer(buffer) else { continue }

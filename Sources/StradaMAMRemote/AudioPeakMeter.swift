@@ -79,7 +79,7 @@ final class AudioPeakMeter: @unchecked Sendable {
             guard pending.count < 6 else { return .preparing }
             pending.insert(key)
             work.addOperation { [self] in
-                let result = try? Self.read(input, key: key)
+                let result = try? HostQuiesce.during { try Self.read(input, key: key) }
                 lock.withLock {
                     pending.remove(key)
                     cache[key] = Cached(usedAt: Date(), segment: result)

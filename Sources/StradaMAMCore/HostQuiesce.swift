@@ -1,27 +1,27 @@
-// Apple platforms only: os.log and OSAllocatedUnfairLock are Darwin-only.
-#if canImport(CryptoKit) && canImport(Network)
 import Foundation
-import os
 
-/// Lets the host stop its background work on shared storage before the process exits.
+/// Lets the host stop its work on shared storage before the process exits.
 ///
 /// The Avid NEXIS file system driver leaves a process unkillable (stuck "exiting" until the Mac
-/// restarts) when the process ends while one of its threads is inside a NEXIS call. Quitting
-/// S.A.M. therefore asks the long walks over shared storage to stop at their next step and waits
-/// for the calls in flight to return before the app exits.
+/// restarts) when the process ends while one of its threads is inside a NEXIS read. Tested on SAM
+/// HOST Prime: a process that exits mid-read sticks every time; one whose reads have returned and
+/// whose files are closed exits cleanly. Quitting S.A.M. therefore asks every reader of shared
+/// storage (scans, transcription, analysis, thumbnails, playback streams, copies) to stop at its
+/// next step and waits for the reads in flight to return before the app exits.
 public enum HostQuiesce {
     public struct Stopping: Error {}
 
-    private struct State { var stopping = false; var active = 0 }
-    private static let state = OSAllocatedUnfairLock(initialState: State())
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var stopping = false
+    nonisolated(unsafe) private static var active = 0
 
-    /// True once quitting has begun: walks over shared storage end at their next step.
-    public static var isStopping: Bool { state.withLock { $0.stopping } }
+    /// True once quitting has begun: readers of shared storage end at their next step.
+    public static var isStopping: Bool { lock.withLock { stopping } }
 
     /// Throws `Stopping` once quitting has begun.
     public static func check() throws { if isStopping { throw Stopping() } }
 
-    /// Runs work that touches shared storage and counts it until it returns. Once quitting has
+    /// Runs work that reads shared storage and counts it until it returns. Once quitting has
     /// begun, the work does not start and `Stopping` is thrown.
     public static func during<T>(_ work: () throws -> T) throws -> T {
         try enter()
@@ -38,25 +38,32 @@ public enum HostQuiesce {
     /// Begins quitting and waits up to `timeout` for running work to stop. Returns whether it all stopped.
     @discardableResult
     public static func stop(waitingUpTo timeout: TimeInterval) -> Bool {
-        state.withLock { $0.stopping = true }
+        lock.withLock { stopping = true }
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
-            if state.withLock({ $0.active }) == 0 { return true }
+            if running == 0 { return true }
             Thread.sleep(forTimeInterval: 0.05)
         }
-        return state.withLock { $0.active } == 0
+        return running == 0
     }
 
     /// Work still running on shared storage.
-    public static var running: Int { state.withLock { $0.active } }
+    public static var running: Int { lock.withLock { active } }
+
+    /// Counts work that reads shared storage until the matching `end()`; use as
+    /// `try HostQuiesce.begin(); defer { HostQuiesce.end() }`. Throws `Stopping` once quitting has begun.
+    public static func begin() throws { try enter() }
+    public static func end() { leave() }
 
     private static func enter() throws {
-        try state.withLock { state in
-            if state.stopping { throw Stopping() }
-            state.active += 1
+        try lock.withLock {
+            if stopping { throw Stopping() }
+            active += 1
         }
     }
 
-    private static func leave() { state.withLock { $0.active -= 1 } }
+    private static func leave() { lock.withLock { active -= 1 } }
+
+    /// Tests only: undoes `stop` so later tests can run.
+    static func resumeForTesting() { lock.withLock { stopping = false } }
 }
-#endif

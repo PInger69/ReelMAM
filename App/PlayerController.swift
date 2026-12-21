@@ -18,9 +18,14 @@ final class PlayerController {
 
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var loadedPath: String?
+    @ObservationIgnored private var quitObserver: Any?
 
     init() {
         player.actionAtItemEnd = .pause
+        // Quitting: stop reading media so no read of shared storage is in flight when S.A.M. exits.
+        quitObserver = NotificationCenter.default.addObserver(forName: .samWillQuit, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.player.replaceCurrentItem(with: nil) }
+        }
         let interval = CMTime(value: 1, timescale: 30)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             MainActor.assumeIsolated {

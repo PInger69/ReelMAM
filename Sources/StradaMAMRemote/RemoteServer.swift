@@ -4,6 +4,7 @@ import CryptoKit
 import Foundation
 import Network
 import Security
+import StradaMAMCore
 
 /// Serves `RemoteAPI` over HTTP/1.1 with Network.framework.
 ///
@@ -277,10 +278,11 @@ public final class RemoteServer: @unchecked Sendable {
                         return self.queue.async(execute: done)
                     }
                     let want = Int(min(UInt64(Self.chunk), left))
-                    let data: Data? = try? {
+                    // Each read is counted by the quit gate; once quitting has begun the stream ends.
+                    let data: Data? = try? HostQuiesce.during {
                         try handle.seek(toOffset: position)
                         return try handle.read(upToCount: want)
-                    }()
+                    }
                     // A file that shrank mid-download cannot honour its Content-Length: drop the connection.
                     guard let data, !data.isEmpty else { return abort() }
                     position += UInt64(data.count)

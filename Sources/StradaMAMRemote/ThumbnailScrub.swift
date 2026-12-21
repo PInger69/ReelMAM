@@ -115,6 +115,8 @@ final class ThumbnailScrub: @unchecked Sendable {
     }
 
     private static func prepare(_ key: Key) async -> Strip? {
+        guard (try? HostQuiesce.begin()) != nil else { return nil }
+        defer { HostQuiesce.end() }
         guard Catalog.proxyPosterFileRevision(at: key.path) == key.revision else { return nil }
         let asset = AVURLAsset(url: URL(fileURLWithPath: key.path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let thumbnail = AVAssetImageGenerator(asset: asset)
@@ -134,6 +136,7 @@ final class ThumbnailScrub: @unchecked Sendable {
         }
         var seen = Set<Double>()
         for await result in thumbnail.images(for: times) {
+            if HostQuiesce.isStopping { break }
             guard case let .success(_, image, time) = result,
                   time.seconds.isFinite, time.seconds >= 0, time.seconds < duration,
                   let jpeg = jpeg(image), seen.insert(time.seconds).inserted else { continue }

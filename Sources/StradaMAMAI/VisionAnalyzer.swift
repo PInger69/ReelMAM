@@ -26,6 +26,7 @@ public enum VisionAnalyzer {
     public static func analyze(mediaURL: URL, asset: Asset, sampleInterval requestedInterval: Double? = nil,
                                labelThreshold: Double = 0.35, rules: [LabelRule] = [],
                                progress: (@Sendable (Double) -> Void)? = nil) async throws -> VisualAnalysis {
+        try HostQuiesce.begin(); defer { HostQuiesce.end() }
         let avAsset = AVURLAsset(url: mediaURL)
         let loaded = try await avAsset.load(.duration).seconds
         let duration = loaded.isFinite && loaded > 0 ? loaded : asset.durationSeconds
@@ -45,7 +46,7 @@ public enum VisionAnalyzer {
 
         let times = Array(stride(from: sampleInterval / 2, to: max(duration, sampleInterval), by: sampleInterval))
         for (index, time) in times.enumerated() {
-            try Task.checkCancellation()
+            try Task.checkCancellation(); try HostQuiesce.check()
             progress?(Double(index) / Double(times.count))
             guard let sample = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600))
             else { continue }
@@ -119,6 +120,7 @@ public enum VisionAnalyzer {
     }
 
     public static func clipPoster(mediaURL: URL) async throws -> Data {
+        try HostQuiesce.begin(); defer { HostQuiesce.end() }
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: mediaURL))
         generator.maximumSize = CGSize(width: 384, height: 240)
         generator.appliesPreferredTrackTransform = true

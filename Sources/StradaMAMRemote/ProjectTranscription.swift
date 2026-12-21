@@ -214,12 +214,16 @@ private actor DialogueRunner {
                 try queue.postponePending(message)
                 return
             }
-            while let job = try queue.claim() {
+            while !HostQuiesce.isStopping, let job = try queue.claim() {
                 do {
-                    let result = try await Self.perform(job, registry: registry, engine: engine, locale: locale)
+                    let result = try await HostQuiesce.during {
+                        try await Self.perform(job, registry: registry, engine: engine, locale: locale)
+                    }
                     try queue.finish(job, result: result.status)
                     if result.saved { dirtyProjects.insert(job.projectID) }
                 } catch {
+                    // Quitting: the clip stays claimed and is transcribed again at the next launch.
+                    if HostQuiesce.isStopping { return }
                     try queue.finish(job, result: .init(state: "failed", detail: "Could not read the registered media or recognize its dialogue."))
                 }
                 // Let interactive media reads run between clips.

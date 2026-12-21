@@ -11,6 +11,7 @@ extension VisionAnalyzer {
     /// Publish detections from the exact decoded frame. Empty batches also advance the durable cursor.
     public static func scanPortraits(mediaURL: URL, asset: Asset, from first: Int, maxSamples: Int? = nil,
                                      publish: (Int, [(FaceSighting, Data)]) throws -> Void) async throws {
+        try HostQuiesce.begin(); defer { HostQuiesce.end() }
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: mediaURL))
         generator.maximumSize = CGSize(width: 960, height: 960)
         generator.appliesPreferredTrackTransform = true
@@ -21,7 +22,7 @@ extension VisionAnalyzer {
         var lastCommit = first
         var recent: [FaceSighting] = []
         for frame in stride(from: first, to: stop, by: step) {
-            try Task.checkCancellation()
+            try Task.checkCancellation(); try HostQuiesce.check()
             let time = CMTime(seconds: asset.frameRate.seconds(forFrames: frame), preferredTimescale: 600_000)
             let sample = try await generator.image(at: time)
             let image = sample.image
@@ -68,12 +69,13 @@ extension VisionAnalyzer {
     /// Give already named, pre-gallery sightings thumbnails while keeping their original times and IDs.
     public static func restorePortraits(mediaURL: URL, sightings: [FaceSighting],
                                         save: (FaceSighting, Data) throws -> Void) async throws {
+        try HostQuiesce.begin(); defer { HostQuiesce.end() }
         guard !sightings.isEmpty else { return }
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: mediaURL))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 960, height: 960)
         for sight in sightings {
-            try Task.checkCancellation()
+            try Task.checkCancellation(); try HostQuiesce.check()
             generator.requestedTimeToleranceBefore = .zero
             generator.requestedTimeToleranceAfter = .zero
             let sample = try await generator.image(at: CMTime(seconds: sight.timeSeconds, preferredTimescale: 600_000))

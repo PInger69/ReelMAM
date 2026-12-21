@@ -102,6 +102,7 @@ public final class VisualSearchService: @unchecked Sendable {
     func indexPass(proxyRoots: [String], maxBatches: Int) throws -> IndexProgress {
         guard worker.indexSlot.wait(timeout: .now()) == .success else { return IndexProgress(moreWork: true) }
         defer { worker.indexSlot.signal() }
+        try HostQuiesce.begin(); defer { HostQuiesce.end() }
         let roots = proxyRoots.map(RemoteAPI.canonical)
         let proxies = try catalog.db.read { db in
             try ProxyRecord.filter(sql: "status = 'ready' AND mismatch IS NULL")
@@ -111,7 +112,7 @@ public final class VisualSearchService: @unchecked Sendable {
         var progress = IndexProgress()
         var remaining = maxBatches
         for proxy in proxies where !visited.contains(proxy.assetID) {
-            try Task.checkCancellation()
+            try Task.checkCancellation(); try HostQuiesce.check()
             guard let item = try IndexedProxy.resolve(proxy, in: catalog, roots: roots) else { continue }
             visited.insert(proxy.assetID)
             do {
@@ -157,7 +158,7 @@ public final class VisualSearchService: @unchecked Sendable {
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
         while next < asset.durationFrames, remaining > 0 {
-            try Task.checkCancellation()
+            try Task.checkCancellation(); try HostQuiesce.check()
             let start = next
             var pictures: [Data] = [], frames: [Int] = []
             for _ in 0..<4 where next < asset.durationFrames {
@@ -174,7 +175,7 @@ public final class VisualSearchService: @unchecked Sendable {
                 next += step
             }
             let vectors = try worker.encoder.pictures(pictures)
-            try Task.checkCancellation()
+            try Task.checkCancellation(); try HostQuiesce.check()
             guard let live = try catalog.db.read({ try ProxyRecord.fetchOne($0, key: id) }),
                   try IndexedProxy.resolve(live, in: catalog, roots: roots)?.revision == revision else { return false }
             let advanced = try catalog.db.write { db in

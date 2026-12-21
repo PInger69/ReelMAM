@@ -83,11 +83,11 @@ private struct HostProjectBatch: Decodable {
         var digest = SHA256(), count: Int64 = 0
         while true {
             try Task.checkCancellation()
-            let read = try autoreleasepool { () -> Int in
+            let read = try HostQuiesce.during { try autoreleasepool { () -> Int in
                 guard let bytes = try file.read(upToCount: 4 << 20), !bytes.isEmpty else { return 0 }
                 digest.update(data: bytes)
                 return bytes.count
-            }
+            } }
             if read == 0 { break }
             count += Int64(read)
         }

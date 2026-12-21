@@ -105,7 +105,7 @@ final class ProjectMediaStatus: @unchecked Sendable {
                 if !expired && !changed { return entry.snapshot }
                 entry.snapshot.checking = true
                 worker.async { [self] in
-                    let assets = try? Self.read(catalog: registry.catalog(projectID), roots: roots)
+                    let assets = try? HostQuiesce.during { try Self.read(catalog: registry.catalog(projectID), roots: roots) }
                     let counts = assets.map { Counts([$0]) }
                     lock.withLock {
                         guard cache[projectID]?.roots == roots else { return }
@@ -142,7 +142,8 @@ final class ProjectMediaStatus: @unchecked Sendable {
                                    by: \.assetID)
         let proxyPaths = Dictionary(grouping: proxyRecords, by: \.path)
         let originals = Set(assets.map(\.sourcePath))
-        return Dictionary(uniqueKeysWithValues: assets.filter { !recovered.contains($0.id) }.map { asset in
+        return Dictionary(uniqueKeysWithValues: try assets.filter { !recovered.contains($0.id) }.map { asset in
+            try HostQuiesce.check()
             let path = URL(fileURLWithPath: asset.sourcePath).resolvingSymlinksInPath().path
             let fm = FileManager.default
             let attributes = try? fm.attributesOfItem(atPath: path)

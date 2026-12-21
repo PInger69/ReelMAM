@@ -12,7 +12,11 @@ extension RemoteAPI {
         let counts = try catalog.binCounts()
         return json(try catalog.bins().map {
             RemoteBin(id: $0.id, name: $0.name, parentID: $0.parentID, castPeople: $0.castPeople, isSmart: $0.isSmart,
-                      count: counts[$0.id] ?? 0, isFolder: $0.isFolder)
+                      count: counts[$0.id] ?? 0, isFolder: $0.isFolder,
+                      location: $0.folderPath.map { path in
+                          let parents = ((path as NSString).deletingLastPathComponent as NSString).pathComponents.filter { $0 != "/" }
+                          return parents.suffix(2).joined(separator: "/")
+                      })
         })
     }
 

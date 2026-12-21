@@ -102,6 +102,8 @@ public struct RemoteBin: Codable, Equatable, Sendable {
     public var count: Int
     /// Mirrors a folder on disk; made by scanning, not by hand.
     public var isFolder: Bool = false
+    /// For a folder, the two folders above it, so folders with the same name can be told apart.
+    public var location: String? = nil
 }
 
 public struct RemoteSearchHit: Codable, Equatable, Sendable {

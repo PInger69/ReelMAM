@@ -132,6 +132,26 @@ import StradaMAMCore
         #expect(try catalog.bins().contains { $0.id == made.id } == false)
         #expect(try catalog.asset(id: three.id) != nil)
         #expect(call(owner.token, "remove-bin", ["bin": newID()]).status == 404)
+
+        // Removing a folder that was added to the project takes it off the project's sources and the sidebar.
+        let extra = root.appendingPathComponent("Extra")
+        try FileManager.default.createDirectory(at: extra, withIntermediateDirectories: true)
+        try Self.png.write(to: extra.appendingPathComponent("Five.png"))
+        try registry.addFolder(extra, to: project.id)
+        let extraSource = try #require(registry.sources(project.id).first { $0.path == extra.path })
+        try registry.startScan(project: project.id, sourceID: extraSource.id)
+        for _ in 0..<400 where try registry.isScanning(project.id) { try await Task.sleep(nanoseconds: 25_000_000) }
+        let extraBin = try #require(catalog.bins().first { $0.folderPath == extra.path })
+        #expect(try body(call(owner.token, "remove-bin", ["bin": extraBin.id]))["removed"] as? Int == 1)
+        #expect(try registry.sources(project.id).contains { $0.path == extra.path } == false)
+        #expect(try catalog.bins().contains { $0.folderPath == extra.path } == false)
+
+        // A source removed before sources were detached is detached on the next check.
+        try registry.addFolder(extra, to: project.id)
+        try catalog.rememberRemovedFolder(extra.path, by: "owner")
+        #expect(try registry.detachRemovedSources(project.id) == 1)
+        #expect(try registry.sources(project.id).contains { $0.path == extra.path } == false)
+        #expect(try registry.sources(project.id).contains { $0.path == originals.path })
     }
 }
 #endif

@@ -104,7 +104,8 @@ final class NewFootageWatch: @unchecked Sendable {
         var state = lock.withLock { load() }
         let now = Date()
         for project in (try? registry.projects()) ?? [] {
-            do { try check(project, registry, &state, now) }
+            if HostQuiesce.isStopping { return }
+            do { try HostQuiesce.during { try check(project, registry, &state, now) } }
             catch { NSLog("S.A.M. new footage check for %@: %@", project.id, error.localizedDescription) }
         }
         for (id, entries) in state.seen {
@@ -114,6 +115,7 @@ final class NewFootageWatch: @unchecked Sendable {
     }
 
     private func check(_ project: StudioProject, _ registry: StudioProjects, _ state: inout State, _ now: Date) throws {
+        try registry.detachRemovedSources(project.id)
         let sources = try registry.sources(project.id).filter { $0.status != "Removing" }
         guard let root = Self.watchRoot(for: sources.map(\.path)) else { return }
         let fm = FileManager.default
@@ -138,6 +140,7 @@ final class NewFootageWatch: @unchecked Sendable {
         guard let walker = fm.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: keys,
                                          options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return }
         for case let url as URL in walker where FormatIdentity.importableExtensions.contains(url.pathExtension.lowercased()) {
+            try HostQuiesce.check()
             let path = url.path
             if catalogued.contains(path) || alreadySeen.contains(path) || Catalog.isRemoved(path, in: removed) { continue }
             guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,

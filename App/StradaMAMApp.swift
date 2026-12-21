@@ -1,8 +1,26 @@
 import StradaMAMCore
+import StradaMAMRemote
 import SwiftUI
+
+/// Holds the quit until background work on shared storage has returned. The Avid NEXIS driver
+/// leaves a process stuck "exiting" until the Mac restarts if it ends mid-call on a NEXIS volume.
+final class StudioAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard HostQuiesce.running > 0 || !HostQuiesce.isStopping else { return .terminateNow }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let began = Date()
+            let stopped = HostQuiesce.stop(waitingUpTo: 20)
+            NSLog("S.A.M. quit: background storage work %@ after %.1fs", stopped ? "stopped" : "still running",
+                  Date().timeIntervalSince(began))
+            DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) }
+        }
+        return .terminateLater
+    }
+}
 
 @main
 struct StradaMAMApp: App {
+    @NSApplicationDelegateAdaptor(StudioAppDelegate.self) private var appDelegate
     @State private var model = AppModel()
     @State private var remote = RemoteSharingModel()
     @State private var ingest = ContinuousIngestModel()

@@ -565,7 +565,10 @@ final class StudioProjects: @unchecked Sendable {
                         return source
                     }) else { continue }
                     let target = try self.catalog(source.projectID)
-                    try await self.scan(source, into: target)
+                    try await HostQuiesce.during { try await self.scan(source, into: target) }
+                } catch is HostQuiesce.Stopping {
+                    // S.A.M. is quitting. The source stays "Scanning" and resumes at the next launch.
+                    return
                 } catch let error as DatabaseError where [.SQLITE_BUSY, .SQLITE_LOCKED].contains(error.resultCode) {
                     // The uncommitted file is still pending. Retry after other readers/writers finish.
                     continue
@@ -621,6 +624,7 @@ final class StudioProjects: @unchecked Sendable {
                 guard let walker = fm.enumerator(at: root, includingPropertiesForKeys: Array(walkKeys),
                                                  errorHandler: { _, _ in errors += 1; return true }) else { throw ProjectError.folder }
                 while let url = walker.nextObject() as? URL {
+                    try HostQuiesce.check()
                     do {
                         let info = try url.resourceValues(forKeys: walkKeys)
                         let name = url.lastPathComponent
@@ -670,6 +674,7 @@ final class StudioProjects: @unchecked Sendable {
                 guard available() else { throw ProjectError.folder }
                 let removed = try target.removedSourcePaths()
                 for path in files {
+                    try HostQuiesce.check()
                     var poster: (shared: String, local: String)?
                     if Catalog.isRemoved(path, in: removed) {
                         // Removed from S.A.M. by someone: the file stays on disk and out of the catalogue.
@@ -840,6 +845,26 @@ extension StudioProjects {
 
     /// Removes a sidebar entry from S.A.M. A folder takes its clips with it (locked clips stay) and is
     /// skipped by later scans until it is added again; a bin someone made goes, and its clips stay.
+    /// Sources whose folder was removed from S.A.M. and holds no clip any more stop being sources.
+    @discardableResult
+    func detachRemovedSources(_ projectID: String) throws -> Int {
+        let target = try catalog(projectID)
+        let removed = try target.removedSourcePaths()
+        guard !removed.isEmpty else { return 0 }
+        var detached = 0
+        for source in try sources(projectID) where source.status != "Scanning" && source.status != "Removing" {
+            let prefix = source.path == "/" ? "/" : source.path + "/"
+            guard Catalog.isRemoved(prefix + ".", in: removed) else { continue }
+            let left = try target.db.read {
+                try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM asset WHERE instr(sourcePath,?)=1", arguments: [prefix]) ?? 0
+            }
+            guard left == 0 else { continue }
+            try target.removeFolderBins(root: source.path)
+            detached += try db.write { try ProjectSource.deleteOne($0, key: source.id) ? 1 : 0 }
+        }
+        return detached
+    }
+
     func removeBin(_ binID: String, from projectID: String, by person: String) throws -> (removed: Int, locked: Int, folder: Bool) {
         let target = try catalog(projectID)
         guard let bin = try target.bins().first(where: { $0.id == binID }) else { throw ProjectError.missing }
@@ -853,6 +878,17 @@ extension StudioProjects {
         }
         let result = try removeClips(ids, from: projectID, by: person)
         try target.rememberRemovedFolder(folder, by: person)
+        // The folder's entries go now, even while a scan of the source around it is running.
+        // A removed folder that was added to the project, or holds folders that were, stops being one of
+        // its sources, so later scans and the new-footage watch no longer visit it. Locked clips keep
+        // their folder and its source.
+        if result.locked.isEmpty {
+            try target.removeFolderBins(root: folder)
+            try db.write { db in
+                _ = try ProjectSource.filter(Column("projectID") == projectID && Column("status") != "Scanning")
+                    .filter(sql: "path = ? OR instr(path, ?) = 1", arguments: [folder, prefix]).deleteAll(db)
+            }
+        }
         for source in try sources(projectID) where source.scanPhase == nil {
             try target.syncFolderBins(root: source.path)
         }

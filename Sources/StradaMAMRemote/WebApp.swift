@@ -260,7 +260,8 @@ function drawBins() {
       document.querySelector('.toolbar input[type=date]').value='';
       state.binId=id; drawBins(); loadClips();
     }, onkeydown: e => { if (e.key === 'Enter') e.currentTarget.click(); },
-    oncontextmenu: e => { if (id) sideItemMenu(e, state.bins.find(b => b.id === id)); } },
+    oncontextmenu: e => { if (id) sideItemMenu(e, state.bins.find(b => b.id === id)); },
+    title: (b => b?.location ? label + ' — in ' + b.location : null)(id && state.bins.find(b => b.id === id)) },
     icon(kind), h('span', { class: 'name' }, label), count == null ? '' : h('span', { class: 'count' }, count));
   updateWorkspaceNavigation(faceView?'faces':castBin?'cast':'clips');
   if(!state.me.projectName){

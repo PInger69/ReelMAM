@@ -265,6 +265,8 @@ private actor DialogueRunner {
         }) else { return nil }
         let path = asset.sourcePath
         let physical = path.hasPrefix("/var/") || path.hasPrefix("/tmp/") ? "/private" + path : path
+        // An original that no longer opens on shared storage would leave this thread, and S.A.M., stuck.
+        guard SourceProbe.opens(physical) else { return nil }
         let fd = open(physical, O_RDONLY | O_NOFOLLOW_ANY | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }

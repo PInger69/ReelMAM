@@ -401,7 +401,6 @@ import StradaMAMCore
         return color
     }
 }
-#endif
 
 @Suite struct NewFootageWatchTests {
     @Test func theWatchRootIsTheProjectFolderAndNeverAWholeVolume() {
@@ -414,3 +413,4 @@ import StradaMAMCore
         #expect(NewFootageWatch.watchRoot(for: []) == nil)
     }
 }
+#endif

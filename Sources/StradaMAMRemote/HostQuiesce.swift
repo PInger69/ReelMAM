@@ -1,3 +1,5 @@
+// Apple platforms only: os.log and OSAllocatedUnfairLock are Darwin-only.
+#if canImport(CryptoKit) && canImport(Network)
 import Foundation
 import os
 
@@ -57,3 +59,4 @@ public enum HostQuiesce {
 
     private static func leave() { state.withLock { $0.active -= 1 } }
 }
+#endif

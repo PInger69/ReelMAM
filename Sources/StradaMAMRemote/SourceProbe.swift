@@ -1,3 +1,5 @@
+// Apple platforms only: os.log and OSAllocatedUnfairLock are Darwin-only.
+#if canImport(CryptoKit) && canImport(Network)
 import Foundation
 import os
 
@@ -36,3 +38,4 @@ public enum SourceProbe {
     /// Files that did not answer since S.A.M. started.
     public static var skipped: [String] { unresponsive.withLock { $0.sorted() } }
 }
+#endif

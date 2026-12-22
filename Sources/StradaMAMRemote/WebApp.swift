@@ -710,11 +710,29 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
   const input = a.proxy ? 'proxy' : daily ? 'daily' : 'original';
   const playbackLabel=h('div',{class:'dim'},a.proxy?'Verified proxy':daily?'Daily preview · '+daily:original?'Source · full resolution':'Source · browser preview');
   const back=h('button',{class:'player-back',onclick:returnToBin},'← Back to '+(castBin?.saved?.name || (castBin?'Cast bin':state.bins.find(b=>b.id===state.binId)?.name) || 'All Clips'));
+  // Separately recorded sound for this clip. It plays unless camera sound is chosen.
+  const masters = a.proxy && !window.samSample ? d.masterAudio || [] : [];
+  let master = state.cameraSound ? null : masters[0] || null;
+  // Until the player is ready a choice only decides what it will open with.
+  let chooseSound = sound => { master = sound; showSound(); };
+  const soundNote = h('div',{class:'dim',role:'status'});
+  const soundSelect = masters.length ? h('select',{onchange:()=>{
+    state.cameraSound = !soundSelect.value;
+    chooseSound(masters.find(m=>m.id===soundSelect.value) || null);
+  }},...masters.map(m=>h('option',{value:m.id},'Master · '+m.fileName)),h('option',{value:''},'Camera sound')) : null;
+  const showSound = note => {
+    if (!soundSelect) return;
+    soundSelect.value = master?.id || '';
+    soundNote.textContent = note || (!master || master.covered >= 0.995 ? '' :
+      'Master audio covers '+Math.max(1,Math.floor(master.covered*100))+'% of this clip'+(master.startsAt >= 1 ? ', from '+sourceTC(a,master.startsAt) : '')+'.');
+    soundNote.hidden = !soundNote.textContent;
+  };
+  showSound();
   const tc = h('div', { class: 'tc' }, start != null ? sourceTC(a, start) : a.startTimecode);
   const status = h('div', { class: 'status', role: 'status' });
   const play = h('button', { class: 'primary', disabled: true, onclick: () => toggle() }, 'Play match');
   const current = () => version === detailVersion && box.isConnected;
-  const audioMeter = playable && a.audioChannels > 0 && !window.samSample ? makeAudioMeter(a.audioChannels) : null;
+  const audioMeter = playable && (a.audioChannels > 0 || a.proxy && d.masterAudio?.length) && !window.samSample ? makeAudioMeter(a.audioChannels || 2) : null;
   const meterInput = audioMeter ? videoAudioMeter(video,audioMeter,a,input,current) : null;
   let usedPlayer = false;
   if (start == null && !a.proxy && a.mediaKind === 'Video') {
@@ -856,6 +874,7 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
       h('div', { class: 'dim' }, ['Source', a.formatName, a.mediaKind==='Audio'?null:pictureSize(a), a.mediaKind==='Video'?fps(a):null, a.isImage?null:clock(a.durationSeconds)].filter(Boolean).join(' · ')),
       d.sourceOnline != null ? h('div',{class:d.sourceOnline?'dim':'bad'}, d.sourceOnline ? 'Source online' : 'Source offline') : null,
       playable ? playbackLabel : null,
+      soundSelect ? h('label',{class:'review-choice'},h('span',{},'Sound'),soundSelect) : null, soundSelect ? soundNote : null,
       h('div',{class:'row'}, h('button',{class:'expand-player',onclick:()=>expandPlayer(id,start)},'Open player'), findSimilar),
       d.registeredProxyUnavailable ? h('div',{class:'bad'},'Proxy unavailable · check managed storage') : null,
       !playable && !d.registeredProxyUnavailable && resolveRenderedRAW(a) ?
@@ -915,51 +934,94 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
     };
     status.textContent = 'Preparing your copy…';
     const assetPath = '/v1/assets/'+encodeURIComponent(a.id);
-    const path = assetPath+'/playback?input='+input+'&profile=compact-v1';
+    const cameraPath = assetPath+'/playback?input='+input+'&profile=compact-v1';
+    const soundPath = sound => cameraPath+(sound ? '&master='+encodeURIComponent(sound.id) : '');
+    let path = cameraPath;
     // A review copy that is already made plays at once, with no editorial copy to wait for.
     let made = false;
     if (!reviewOnly && a.mediaKind==='Video' && input==='proxy') {
       try {
-        const found = (await api(path,{method:'HEAD',cache:'no-store'})).status;
-        if (found===428 && current()) await askInitials();
-        made = found===200;
+        const isMade = async wanted => {
+          const found = (await api(wanted,{method:'HEAD',cache:'no-store'})).status;
+          if (found===428 && current()) await askInitials();
+          return found===200;
+        };
+        const wanted = master;
+        if (wanted && await isMade(soundPath(wanted))) { made = true; path = soundPath(wanted); }
+        else made = await isMade(cameraPath);
       } catch {}
       if (!current()) return;
     }
     if (reviewOnly || made || daily || original || await ready(a.proxy.id, status, current)) {
       if (!current()) return;
+      // The sound may have been changed while those checks ran.
+      if (path!==cameraPath && path!==soundPath(master)) { path = cameraPath; made = false; }
       let target = start ?? 0, preparing = false, usingReview = false, resumePlay = !!(preview || playerReturn);
       async function prepareReview() {
         if (preparing || usingReview || !current()) return;
         preparing = true;
+        const wanted = path, live = () => current() && wanted===path, playing = masters.find(m=>soundPath(m)===wanted);
         if (cued) { resumePlay = !video.paused; target = video.currentTime; }
         cued = false; play.disabled = true;
         video.pause();
         status.textContent = input==='proxy'?'Preparing compact review copy on SAM HOST…':'Preparing browser playback on the studio host…';
         try {
-          while (current()) {
-            const res = await api(path,{method:'POST'});
-            if (!current()) return;
+          while (live()) {
+            const res = await api(wanted,{method:'POST'});
+            if (!live()) return;
             if (res.status===202) { await sleep(2000); continue; }
             if (res.status===428) { await askInitials(); continue; }
             if (!res.ok) throw new Error((await res.json().catch(()=>({}))).error || 'Could not prepare browser playback.');
             usingReview = true; preparing = false;
-            playbackLabel.textContent = {proxy:'Compact review · 720p',daily:'Daily · browser preview',original:'Source · browser preview'}[input];
-            meterInput?.('review-'+input);
-            const playbackURL=input==='proxy'?await cachedPlayback(path,true):scopedURL(path);
-            if(!current()){if(playbackURL.startsWith('blob:'))URL.revokeObjectURL(playbackURL);return;}
+            playbackLabel.textContent = {proxy:'Compact review · 720p'+(wanted!==cameraPath?' · master audio':masters.length?' · camera sound':''),daily:'Daily · browser preview',original:'Source · browser preview'}[input];
+            meterInput?.(wanted!==cameraPath?'master:'+playing.id:'review-'+input);
+            const playbackURL=input==='proxy'?await cachedPlayback(wanted,true):scopedURL(wanted);
+            if(!live()){if(playbackURL.startsWith('blob:'))URL.revokeObjectURL(playbackURL);return;}
             if(localMediaURL)URL.revokeObjectURL(localMediaURL);
             localMediaURL=playbackURL.startsWith('blob:')?playbackURL:null;
             video.src = playbackURL;
             return;
           }
         } catch(err) {
-          if (current()) {
+          if (live() && wanted!==cameraPath) {
+            // The picture and the camera's own sound still play without the recording.
+            const next = master===playing ? null : master, note = 'Master audio could not be prepared. Playing camera sound.';
+            preparing = false;
+            switchSound(null,note);
+            // Another recording was already chosen; it still gets its turn.
+            if (next) void changeToMaster(next);
+          } else if (live()) {
             status.textContent = err.message+' ';
             status.append(h('button',{onclick:()=>openClip(id,moment,rangeEnd,options)},'Retry playback'));
           }
         }
       }
+      function switchSound(sound,note) {
+        if (!current()) return;
+        master = sound; showSound(note);
+        if (path===soundPath(sound)) return;
+        path = soundPath(sound); preparing = usingReview = false;
+        void prepareReview();
+      }
+      // What is playing carries on until the host has put the recording under the picture.
+      async function changeToMaster(wanted) {
+        master = wanted; showSound('Preparing master audio…');
+        const waiting = () => current() && master===wanted && path!==soundPath(wanted);
+        try {
+          await makeReviewBehind(cameraPath,waiting);
+          while (waiting()) {
+            const res = await api(soundPath(wanted),{method:'POST'});
+            if (res.status===202) { await sleep(2000); continue; }
+            if (res.status===428) { await askInitials(); continue; }
+            if (!res.ok) throw new Error();
+            while (waiting() && (preparing || !cued)) await sleep(200);
+            if (waiting()) switchSound(wanted);
+          }
+        } catch {
+          if (waiting()) { master = masters.find(m=>path===soundPath(m)) || null; showSound('That master audio could not be prepared.'); }
+        }
+      }
+      chooseSound = sound => sound && path!==soundPath(sound) ? void changeToMaster(sound) : switchSound(sound);
       function onCue() {
         if (!current() || preparing || cued || video.seeking || video.readyState < 2) return;
         if (a.mediaKind==='Video' && !video.videoWidth && !usingReview && d.canPrepareBrowserPlayback) { void prepareReview(); return; }
@@ -967,7 +1029,10 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
         cued = true; play.disabled = false; status.textContent=''; update();
         if (resumePlay) tryPlay();
       }
-      video.addEventListener('loadedmetadata', () => { if (current() && !preparing) video.currentTime = target; });
+      video.addEventListener('loadedmetadata', () => { if (!current() || preparing) return;
+        // Copies can differ by a few frames at the end; waiting for a time past it would never finish.
+        if (Number.isFinite(video.duration)) target = Math.min(target, video.duration);
+        video.currentTime = target; });
       video.addEventListener('loadeddata', onCue);
       video.addEventListener('seeked', onCue);
       video.addEventListener('error', () => {
@@ -977,6 +1042,11 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
       });
       // Otherwise the proxy itself streams now and the review copy is made behind it; a proxy
       // this browser cannot play falls back above.
+      if (master && path===cameraPath) {
+        // A short match is over before a mix could be made, so it plays what there is.
+        if (preview) { master = null; showSound(); }
+        else void changeToMaster(master);
+      }
       const reviewFirst = reviewOnly || made || (a.mediaKind==='Video' && input!=='proxy');
       if (reviewFirst) { await prepareReview(); return; }
       const directPath = input === 'proxy' ? '/v1/proxies/'+a.proxy.id : assetPath+'/'+input;
@@ -986,7 +1056,7 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
       if(!current())return;
       video.src = playbackURL + (preview ? '#t=' + start + ',' + end : '');
       status.textContent = '';
-      if (a.mediaKind==='Video' && d.canPrepareBrowserPlayback) void makeReviewBehind(path,()=>current() && !preparing && !usingReview);
+      if (a.mediaKind==='Video' && d.canPrepareBrowserPlayback) void makeReviewBehind(cameraPath,()=>current() && !preparing && !usingReview);
     }
   } else status.textContent = a.hasPoster ? unavailableClip(a, d) : '';
 }

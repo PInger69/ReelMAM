@@ -82,6 +82,14 @@ public struct RemoteAssetDetail: Codable, Sendable {
     public var canPrepareBrowserPlayback: Bool? = nil
     public var recoveredClip: RemoteRecoveredClip? = nil
     public var transcription: RemoteTranscriptionStatus? = nil
+    /// Separately recorded sound for this clip, the one to play first.
+    public var masterAudio: [RemoteMasterAudio]? = nil
+}
+
+public struct RemoteMasterAudio: Codable, Sendable {
+    public let id, fileName: String
+    /// Seconds into the clip where the recording starts, and the part of the clip it covers, from 0 to 1.
+    public let startsAt, covered: Double
 }
 
 public struct RemoteTranscriptionStatus: Codable, Sendable {

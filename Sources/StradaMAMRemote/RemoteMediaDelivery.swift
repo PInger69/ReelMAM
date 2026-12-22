@@ -216,7 +216,17 @@ extension RemoteAPI {
         let compact = request.query["profile"] == "compact-v1"
         guard request.query["profile"] == nil || (compact && ["proxy","original","daily"].contains(request.query["input"] ?? "")) else { return .error(400,"Unknown review profile") }
         let prepare = request.method == "POST"
-        switch try cache.file(key: key, input: input, prepare: prepare, profile: compact ? .compactV1 : .standard) {
+        var master: MasterAudio.Track?
+        if let wanted = request.query["master"] {
+            guard compact, request.query["input"] == "proxy", let proxy = try reviewProxy(for: asset),
+                  let match = try masterAudio(for: asset).first(where: { $0.audio.id == wanted }),
+                  let track = try MasterAudio.track(match, clip: asset, proxyPath: proxy.path, catalog: catalog, roots: proxyRoots,
+                                                      forMaking: prepare)
+            else { return .error(404, "Master audio unavailable") }
+            master = track
+        }
+        switch try cache.file(key: master.map { Self.masterKey(key, $0) } ?? key, input: input, prepare: prepare,
+                              profile: compact ? .compactV1 : .standard, master: master, pictureKey: key) {
         case .preparing: return HTTPResponse(status: 202, headers: [("Retry-After","2"), ("Cache-Control","no-store")])
         case .failed(let message): return .error(503, message)
         case .ready(let handle, let size):
@@ -233,6 +243,21 @@ extension RemoteAPI {
         [project ?? "studio", asset.id, asset.editorSourceRevision ?? "", validator].joined(separator: "|")
     }
 
+    static func masterKey(_ key: String, _ track: MasterAudio.Track) -> String { key + "|master-v1|" + track.revision }
+
+    private func reviewProxy(for asset: Asset) throws -> ServablePath? {
+        try catalog.proxies(forAsset: asset.id).sorted(by: Self.preferredProxy).lazy.compactMap { self.servable($0) }.first
+    }
+
+    /// The day's recordings for a camera A, B or C clip, from folders this project still includes.
+    func masterAudio(for asset: Asset) throws -> [MasterAudio.Match] {
+        guard let project = activeProject, let projects else { return [] }
+        let matches = try MasterAudio.matches(for: asset, in: catalog)
+        guard !matches.isEmpty else { return [] }
+        let folders = try projects.sources(project.id).map { $0.path == "/" ? "/" : $0.path + "/" }
+        return matches.filter { match in folders.contains { match.audio.sourcePath.hasPrefix($0) } }
+    }
+
     /// Makes a clip's compact review before anyone asks for it, and returns when it is made.
     /// The key is the one the player's request produces, so the player finds the copy ready.
     static func prepareReviewAhead(for asset: Asset, project: String?, catalog: Catalog, roots: [String],
@@ -244,7 +269,16 @@ extension RemoteAPI {
             .lazy.compactMap({ proxy in servable(proxy, in: catalog, roots: roots).map { (proxy, $0) } }).first
         else { return false }
         let key = reviewKey(project: project, asset: asset, validator: etag(record, file))
-        guard cache.wantsAhead(key: key, floor: freeSpaceFloor) else { return false }
+        // The clip's own copy comes first; the next sweep then puts the day's master audio under the same picture.
+        var master: MasterAudio.Track?
+        if !cache.wantsAhead(key: key, floor: freeSpaceFloor) {
+            guard project != nil, cache.finishedAhead(key: key), let match = try MasterAudio.matches(for: asset, in: catalog).first,
+                  let wanted = try MasterAudio.track(match, clip: asset, proxyPath: file.path, catalog: catalog, roots: roots, forMaking: false),
+                  cache.wantsAhead(key: masterKey(key, wanted), floor: freeSpaceFloor),
+                  let track = try MasterAudio.track(match, clip: asset, proxyPath: file.path, catalog: catalog, roots: roots) else { return false }
+            master = track
+        }
+        let output = master.map { masterKey(key, $0) } ?? key
         // The proxy is verified exactly as it is before it is streamed.
         var state = delivery.reviewSource(for: record, asset: asset)
         while case .preparing = state {
@@ -256,10 +290,11 @@ extension RemoteAPI {
         let fd = open(physical, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
         guard fd >= 0 else { return false }
         let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        guard case .preparing = try cache.file(key: key, input: input, prepare: true, profile: .compactV1, ahead: true)
+        guard case .preparing = try cache.file(key: output, input: input, prepare: true, profile: .compactV1, ahead: true,
+                                                   master: master, pictureKey: key)
         else { return false }
-        while cache.isPending(key: key) { try await Task.sleep(for: .seconds(1)) }
-        return cache.finishedAhead(key: key)
+        while cache.isPending(key: output) { try await Task.sleep(for: .seconds(1)) }
+        return cache.finishedAhead(key: output)
     }
 
     private func mediaResponse(file: ServablePath, handle: FileHandle?, tag: String, mime: String,

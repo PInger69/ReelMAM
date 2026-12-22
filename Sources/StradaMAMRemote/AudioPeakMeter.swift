@@ -212,6 +212,9 @@ extension RemoteAPI {
             guard let mode = request.query["input"] else { return .error(400, "Unknown audio source") }
             source = try browserPlayback(id: id, request: HTTPRequest(method: "GET", path: request.path,
                                                                       query: ["input": String(mode.dropFirst(7))]), grant: grant)
+        case let master where master.hasPrefix("master:"):
+            source = try browserPlayback(id: id, request: HTTPRequest(method: "GET", path: request.path, query: [
+                "input": "proxy", "profile": "compact-v1", "master": String(master.dropFirst(7))]), grant: grant)
         default:
             return .error(400, "Unknown audio source")
         }

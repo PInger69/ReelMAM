@@ -17,7 +17,9 @@ import StradaMAMCore
         let key=SymmetricKey(size:.bits256),catalog=try Catalog.inMemory()
         let users=try HostAccountStore(path:root.appendingPathComponent("accounts.sqlite").path,key:key)
         let grants=try GrantStore(),audit=try AuditLog(path:root.appendingPathComponent("audit.sqlite").path,key:key)
-        let api=RemoteAPI(catalog:catalog,grants:grants,proxyRoots:[root.path],delivery:.off,audit:audit)
+        // A folder with `Media/<day>/CAM A…, AUDIO`, `Proxies` and `clips.json`, for sound recorded apart from the cameras.
+        let masters=[ProcessInfo.processInfo.environment["SAM_MASTER_UI"]].compactMap { $0 }
+        let api=RemoteAPI(catalog:catalog,grants:grants,proxyRoots:[root.path] + masters.map { [RemoteAPI.canonical($0 + "/Proxies")] }.joined(),delivery:.off,audit:audit)
         api.projects=try StudioProjects(directory:root.appendingPathComponent("Projects"),studio:catalog)
         let pkg=root.appendingPathComponent("client.pkg");try Data("QA installer fixture".utf8).write(to:pkg)
         let outbox=root.appendingPathComponent("TEST-ONLY-OUTBOX.json")
@@ -54,6 +56,18 @@ import StradaMAMCore
                 try projectCatalog.save(Asset(sourcePath:"/offline/Sound/Day01.wav", durationFrames:240))
                 try projectCatalog.syncFolderBins(root:"/offline/Shoot")
                 try projectCatalog.syncFolderBins(root:"/offline/Sound")
+            }
+            for folder in masters {
+                struct Clip: Decodable { let source, proxy: String; let start, frames: Int }
+                let media = URL(fileURLWithPath:folder + "/Media")
+                for clip in try JSONDecoder().decode([Clip].self, from:Data(contentsOf:URL(fileURLWithPath:folder + "/clips.json"))) {
+                    let size = try FileManager.default.attributesOfItem(atPath:clip.source.hasSuffix(".wav") ? clip.source : folder)[.size] as? Int64
+                    let saved = try projectCatalog.save(Asset(sourcePath:clip.source, fileSize:size ?? 0, width:clip.source.hasSuffix(".wav") ? 0 : 1920,
+                        height:clip.source.hasSuffix(".wav") ? 0 : 1080, frameRate:.fps24, durationFrames:clip.frames, startTimecodeFrames:clip.start, audioChannels:2))
+                    if !clip.proxy.isEmpty { try projectCatalog.save(ProxyRecord(assetID:saved.id,path:clip.proxy,preset:.remoteHEVC,status:.ready)) }
+                }
+                _ = try registry.addFolders([media], to:project.id)
+                try projectCatalog.syncFolderBins(root:media.path)
             }
             if let folder = ProcessInfo.processInfo.environment["SAM_PICTURE_UI"] {
                 // Stills from a folder of pictures, plus one clip with sampled frames, tagged as the host does it.

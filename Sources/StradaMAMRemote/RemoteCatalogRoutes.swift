@@ -138,7 +138,10 @@ extension RemoteAPI {
                                       originalPlaybackType: summary.proxy == nil && canPreviewOriginal ? Self.browserVideoType(asset) : nil,
                                       canPrepareBrowserPlayback: projects != nil && asset.mediaKind == .video &&
                                         (summary.proxy != nil || (canPreviewOriginal && (daily != nil || !FormatIdentity.isResolveRenderedRAW(formatName: asset.formatName)))),
-                                      transcription: try transcriptionStatus(for: asset, hasTranscript: !transcript.isEmpty)))
+                                      transcription: try transcriptionStatus(for: asset, hasTranscript: !transcript.isEmpty),
+                                      masterAudio: summary.proxy == nil ? nil : try masterAudio(for: asset).map {
+                                          RemoteMasterAudio(id: $0.audio.id, fileName: $0.audio.fileName, startsAt: max(0, $0.offset), covered: $0.covered)
+                                      }))
     }
 
     private static let readyProxy = "status = 'ready' AND mismatch IS NULL"

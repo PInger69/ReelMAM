@@ -66,9 +66,19 @@ final class BrowserPlayback: @unchecked Sendable {
     /// Nothing is encoding or waiting to.
     var isIdle: Bool { lock.withLock { pending.isEmpty } }
 
-    func file(key: String, input: FileHandle, prepare: Bool, profile: Profile = .standard, ahead: Bool = false) throws -> State {
+    /// With `master`, the copy carries that recording instead of the clip's own sound. `pictureKey` names the
+    /// ordinary copy, whose picture is reused as it is when it has already been made.
+    func file(key: String, input: FileHandle, prepare: Bool, profile: Profile = .standard, ahead: Bool = false,
+              master: MasterAudio.Track? = nil, pictureKey: String? = nil) throws -> State {
         let (name, result) = output(key: key, profile: profile)
         return try lock.withLock {
+            // A recording that could not be timed is tried again a day later, when more cameras may have proxies.
+            let untimed = Self.untimedMark(result)
+            if prepare, master != nil, !pending.contains(name),
+               let marked = (try? fm.attributesOfItem(atPath: untimed.path))?[.modificationDate] as? Date, marked < Date().addingTimeInterval(-86_400) {
+                try? fm.removeItem(at: result)
+                try? fm.removeItem(at: untimed)
+            }
             if let handle = try? FileHandle(forReadingFrom: result) {
                 var info = stat()
                 if fstat(handle.fileDescriptor, &info) == 0, info.st_size > 0 {
@@ -87,7 +97,8 @@ final class BrowserPlayback: @unchecked Sendable {
                                    attributes: [.posixPermissions: 0o700])
             pending.insert(name)
             (ahead ? aheadQueue : queue).addOperation { [self] in
-                let success = encode(input, to: result, tools: tools, profile: profile)
+                let picture = pictureKey.map { self.output(key: $0, profile: profile).file }
+                let success = encode(input, to: result, tools: tools, profile: profile, master: master, picture: picture, ahead: ahead)
                 lock.withLock {
                     pending.remove(name)
                     if success { failedAhead.remove(name) }
@@ -101,7 +112,8 @@ final class BrowserPlayback: @unchecked Sendable {
         }
     }
 
-    private func encode(_ input: FileHandle, to output: URL, tools: FFmpegTools, profile: Profile) -> Bool {
+    private func encode(_ input: FileHandle, to output: URL, tools: FFmpegTools, profile: Profile,
+                        master: MasterAudio.Track?, picture: URL?, ahead: Bool) -> Bool {
         let partial = output.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".partial")
         defer { try? fm.removeItem(at: partial) }
         do {
@@ -117,13 +129,26 @@ final class BrowserPlayback: @unchecked Sendable {
             let videoQuality = profile == .compactV1
                 // A review copy, not an editing one: about 0.28 GB an hour, a key frame every two seconds.
                 ? ["-crf","30","-maxrate","600k","-bufsize","1200k","-force_key_frames","expr:gte(t,n_forced*2)"] : ["-crf","22"]
-            job.arguments = ["-nostdin","-v","error","-xerror","-n","-protocol_whitelist","fd",
+            let made = master == nil ? nil : picture.flatMap { try? FileHandle(forReadingFrom: $0) }
+            if let made { job.standardInput = made }
+            let sync = master.flatMap { MasterAudio.sync($0, tools: tools) }
+            // Nobody asked for this one yet, so it can wait until it can be put in sync.
+            if master != nil, sync == nil, ahead { return false }
+            let mix = master.map { MasterAudio.mix($0, sync: sync ?? .init()) }
+            var arguments = ["-nostdin","-v","error","-xerror","-n","-protocol_whitelist","fd",
                              "-format_whitelist","mov,mxf,matroska,webm,avi,mpeg,mpegts,dnxhd,dv,asf,flv,ogg,h264,hevc,mpegvideo,yuv4mpegpipe",
-                             "-fd","0","-i","fd:","-map","0:V:0","-map","0:a:0?","-sn","-dn",
-                             "-vf","scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1",
-                             "-c:v","libx264","-preset","veryfast"] + videoQuality + ["-pix_fmt","yuv420p","-fps_mode","passthrough",
-                             "-c:a","aac","-ac","2","-b:a",profile == .compactV1 ? "64k" : "160k","-map_metadata","-1","-map_chapters","-1",
+                             "-fd","0","-i","fd:"]
+            if let mix { arguments += mix.input + ["-filter_complex",mix.filter,"-map","0:V:0","-map","[master]"] }
+            else { arguments += ["-map","0:V:0","-map","0:a:0?"] }
+            arguments += ["-sn","-dn"]
+            if made != nil { arguments += ["-c:v","copy"] }
+            else {
+                arguments += ["-vf","scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1",
+                             "-c:v","libx264","-preset","veryfast"] + videoQuality + ["-pix_fmt","yuv420p","-fps_mode","passthrough"]
+            }
+            arguments += ["-c:a","aac","-ac","2","-b:a",profile == .compactV1 ? "64k" : "160k","-map_metadata","-1","-map_chapters","-1",
                              "-movflags","+faststart","-f","mp4",partial.path]
+            job.arguments = arguments
             try job.run()
             job.waitUntilExit()
             guard job.terminationStatus == 0, fstat(input.fileDescriptor, &after) == 0,
@@ -131,10 +156,13 @@ final class BrowserPlayback: @unchecked Sendable {
                   before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec,
                   try tools.probe(path: partial.path).videoStream?.codec_name == "h264" else { return false }
             if !fm.fileExists(atPath: output.path) { try fm.moveItem(at: partial, to: output) }
+            if master != nil, sync == nil { fm.createFile(atPath: Self.untimedMark(output).path, contents: nil) }
             prune(keeping: output, limit: profile == .compactV1 ? Self.compactLimit : Self.standardLimit)
             return true
         } catch { return false }
     }
+
+    private static func untimedMark(_ file: URL) -> URL { file.appendingPathExtension("untimed") }
 
     private func prune(keeping output: URL, limit: Int) {
         let directory = output.deletingLastPathComponent()
@@ -149,7 +177,7 @@ final class BrowserPlayback: @unchecked Sendable {
         }
         var bytes = complete.reduce(0) { $0 + $1.2 }
         for (file, _, size) in complete.sorted(by: { $0.1 < $1.1 }) where bytes > limit && file != output {
-            if (try? fm.removeItem(at: file)) != nil { bytes -= size }
+            if (try? fm.removeItem(at: file)) != nil { bytes -= size; try? fm.removeItem(at: Self.untimedMark(file)) }
         }
     }
 }

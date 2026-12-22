@@ -195,7 +195,7 @@ function buildLayout() {
     }
     clearTimeout(searchTimer); searchTimer = setTimeout(() => {
       const query=e.target.value.trim();
-      if (query !== state.q && state.selected) clearClip();
+      if (query !== state.q) { if (state.selected) clearClip(); document.querySelector('.list').scrollTop = 0; }
       state.q=query;
       if (faceView) setFaceView(false);
       loadClips();
@@ -216,7 +216,7 @@ function buildLayout() {
           me.projectName ? h('div',{class:'sub',id:'project-scan-status',role:'status'}) : null),
         day, h('div', { class: 'search' }, search)),
       reviewToolbar(),clipBatchToolbar(),
-      h('div', { class: 'list' }, h('section',{id:'cast-bin'}), h('section', {class:'faces', id:'faces', hidden:''}), h('div', { id: 'visual' }), h('div', { id: 'main' })),
+      h('div', { class: 'list' }, h('section',{id:'cast-bin'}), h('section', {class:'faces', id:'faces', hidden:''}), h('div', { id: 'main' }), h('div', { id: 'visual', tabindex: '-1' })),
       paneDivider('detail')),
     h('aside', { class: 'inspector', id: 'detail', 'aria-label': 'Clip' }, nothingChosen())));
   drawBins();
@@ -376,19 +376,35 @@ function visualMatches(result, title, select = m => openClip(m.assetID, m.second
   return [h('h3', {}, buttons.length ? title + ' (' + buttons.length + ')' : title),
     result.message ? h('p', { class: 'dim', role: 'status' }, result.message) : h('div', { class: 'moments' }, buttons)];
 }
+// Visual matches arrive seconds after the catalog matches, so they go below them and never move a clip
+// under the pointer. The heading above says how the search is going and jumps down to them.
+let visualProgress = { text: '', count: 0 };
+function visualJump() {
+  const { text, count } = visualProgress;
+  return h('span', { id: 'visual-jump', role: 'status' }, count ? h('button', { type: 'button', onclick: () => {
+    const box = document.getElementById('visual');
+    box.scrollIntoView({ block: 'start' }); box.focus({ preventScroll: true });
+  } }, text) : text);
+}
+function showVisualProgress(text, count = 0) {
+  visualProgress = { text, count };
+  document.getElementById('visual-jump')?.replaceWith(visualJump());
+}
 async function loadVisual(params, version) {
   const box = document.getElementById('visual');
-  box.replaceChildren();
+  box.replaceChildren(); showVisualProgress('');
   if (!state.q || (state.me?.projectName && !state.me.initials)) return;
-  box.textContent = 'Searching visual moments…';
+  box.textContent = 'Searching visual moments…'; showVisualProgress(box.textContent);
   try {
     const result = await json('/v1/visual-search?' + queryString(params));
     if (version !== searchVersion || !box.isConnected) return;
     box.replaceChildren(...visualMatches(result, 'Visual matches'));
+    const found = result.moments.length;
+    showVisualProgress(found ? 'Visual matches (' + found + ')' : result.message || 'No visual matches', found);
   } catch (e) {
     if (version !== searchVersion || !box.isConnected) return;
     if (e instanceof AuthError) return signedOut();
-    box.textContent = 'Visual search unavailable.';
+    box.textContent = 'Visual search unavailable.'; showVisualProgress(box.textContent);
   }
 }
 // Poll the current project without fetching proxy files or resetting the player.
@@ -469,7 +485,9 @@ async function refreshVisibleClipAvailability() {
   const updated = await json('/v1/assets?' + queryString(clipPageParams(page.offset)));
   if (version === searchVersion && state.page === page && !faceView && !castBin) updateClipAvailability(updated.items,true);
 }
-async function loadClips(offset = 0) {
+// keepVisual: the search is the same and only a clip's marks changed, so its visual matches stay in place.
+async function loadClips(offset = 0, keepVisual = false) {
+  keepVisual = keepVisual && visualProgress.count > 0 && !Object.keys(reviewFilters).length;
   const version = ++searchVersion;
   const main = document.getElementById('main');
   const params = clipPageParams(offset);
@@ -485,7 +503,7 @@ async function loadClips(offset = 0) {
     similar.replaceChildren();
   }
   if (!state.page) main.replaceChildren(h('div',{class:'empty',role:'status'},'Loading clips…'));
-  document.getElementById('visual').replaceChildren();
+  if (!keepVisual) { document.getElementById('visual').replaceChildren(); showVisualProgress(''); }
   try {
     const page = await json('/v1/assets?' + queryString(params));
     if (version !== searchVersion || !main.isConnected) return;
@@ -494,7 +512,7 @@ async function loadClips(offset = 0) {
     clipBatch.scope = scope;
     const selection = page.items.find(a => a.id === state.selected);
     if (selection) refreshInspectorPoster(selection);
-    if (state.q && !page.castName && !window.samSample) void loadVisual(params, version);
+    if (state.q && !page.castName && !window.samSample && !keepVisual) void loadVisual(params, version);
   }
   catch (e) { if (version !== searchVersion || !main.isConnected) return; if (e instanceof AuthError) return signedOut('Your session ended. Open your invite link again.'); main.replaceChildren(h('div', { class: 'empty bad' }, e.message)); return; }
   drawClips();
@@ -542,7 +560,7 @@ function drawClips() {
     h('td', {class:'minor'}, a.mediaKind==='Audio'?'—':a.mediaKind==='Image'?pictureSize(a):pictureSize(a) + ' · ' + fps(a)), h('td', { class: 'num' }, a.isImage?'—':clock(a.durationSeconds)), h('td', { class: 'num minor' }, a.mediaKind==='Video'?a.startTimecode:'—'),
     showProxySize ? h('td', { class: 'num' }, a.proxy ? bytes(a.proxy.bytes) : '—') : null);
   });
-  main.replaceChildren(...trail, ...(state.q ? [h('h3', { class: 'catalog-note' }, 'Catalog matches (' + page.total + ')')] : []), tiles ? clipTiles(page, binTiles(inside)) : h('table', {}, h('thead', {}, h('tr', {}, head.map(t => h('th', { class: minorColumns.has(t) ? 'minor' : '' }, t)))), h('tbody', {}, binRows(inside, head.length), rows)),
+  main.replaceChildren(...trail, ...(state.q ? [h('div', { class: 'catalog-note catalog-heading' }, h('h3', {}, 'Catalog matches (' + page.total + ')'), visualJump())] : []), tiles ? clipTiles(page, binTiles(inside)) : h('table', {}, h('thead', {}, h('tr', {}, head.map(t => h('th', { class: minorColumns.has(t) ? 'minor' : '' }, t)))), h('tbody', {}, binRows(inside, head.length), rows)),
     page.total > page.items.length ? h('div', { class: 'more bin-pages' },
       h('button',{disabled:!page.offset,onclick:()=>changePage(Math.max(0,page.offset-500))},'Previous'),
       (page.offset+1)+'–'+(page.offset+page.items.length)+' of '+page.total,

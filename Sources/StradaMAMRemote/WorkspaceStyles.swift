@@ -48,9 +48,14 @@ input { height:28px; border:0; border-radius:7px; background:var(--field); paddi
 input::placeholder { color:var(--secondary); }
 input.initials { width:120px; text-transform:uppercase; }
 .search { position:relative; flex:0 1 260px; min-width:120px; }
-#visual:not(:empty) { padding:14px; border-bottom:1px solid var(--line); }
+#visual:not(:empty) { padding:14px; border-top:1px solid var(--separator); }
+#visual:focus { outline:none; }
 #visual h3 { margin:0 0 8px; }
 .catalog-note { padding:8px 14px; color:var(--secondary); }
+/* One line of fixed height: the visual search reports here without moving the clips below. */
+.catalog-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; height:44px; padding:0 14px; white-space:nowrap; }
+#visual-jump button { color:var(--text); }
+#visual-jump:not(:has(button)) { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .moments { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:10px; }
 .moment { text-align:left; padding:0; overflow:hidden; width:100%; height:auto; white-space:normal; }
 .moment img { display:block; width:100%; aspect-ratio:16/9; object-fit:contain; background:#111; }

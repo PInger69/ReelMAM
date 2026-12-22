@@ -57,6 +57,50 @@ import StradaMAMMedia
         #expect(jobs == [selected.id])
     }
 
+    /// A scan of a large project can take hours; clips already catalogued must not wait for it.
+    @Test func proxiesQueueWhileTheProjectIsStillScanning() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(newID()).resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let originals = root.appendingPathComponent("Originals"), managed = root.appendingPathComponent("Managed")
+        for folder in [originals, managed] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let registry = try StudioProjects(directory: root.appendingPathComponent("Registry"), studio: try Catalog.inMemory())
+        let project = try registry.create(name: "Scanning", customer: "")
+        try registry.addFolder(originals, to: project.id)
+        let store = try DatabaseQueue(path: registry.directory.appendingPathComponent("Projects.sqlite").path)
+        try await store.write { try $0.execute(sql: "UPDATE source SET status='Scanning' WHERE projectID=?", arguments: [project.id]) }
+        var clip = Asset(sourcePath: originals.appendingPathComponent("A.mov").path, width: 1920, height: 1080, durationFrames: 48)
+        clip.fingerprint = "1-scanning"
+        clip = try registry.catalog(project.id).save(clip)
+        #expect(try registry.isScanning(project.id))
+        #expect(try registry.previews.enqueue(project: project.id, assetID: nil, root: managed.path, registry: registry, projectVideos: [clip]) == 1)
+        // The whole-project MOV batch still needs a finished scan.
+        #expect(throws: ProjectError.busy) {
+            try registry.previews.enqueue(project: project.id, assetID: nil, root: managed.path, registry: registry, includeMountedMOV: true)
+        }
+        for _ in 0..<200 {
+            let progress = try registry.previews.status(project.id)
+            if progress.running + progress.queued == 0 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        // The scan can rewrite a clip that is already waiting: asking again queues the current original.
+        // A source being removed holds the queue, so the job stays waiting here.
+        let held = root.appendingPathComponent("Held")
+        try FileManager.default.createDirectory(at: held, withIntermediateDirectories: true)
+        try registry.addFolder(held, to: project.id)
+        try await store.write { try $0.execute(sql: "UPDATE source SET status='Removing' WHERE path=?", arguments: [held.path]) }
+        func ask() throws -> Int {
+            try registry.previews.enqueue(project: project.id, assetID: nil, root: managed.path, registry: registry, projectVideos: [clip])
+        }
+        #expect(try ask() == 1)
+        #expect(try ask() == 0)
+        clip.fingerprint = "1-rewritten"
+        clip = try registry.catalog(project.id).save(clip)
+        #expect(try ask() == 1)
+        let waiting = clip.id
+        let revision = try await store.read { try String.fetchOne($0, sql: "SELECT revision FROM previewJob WHERE assetID=?", arguments: [waiting]) }
+        #expect(revision == clip.editorSourceRevision)
+    }
+
     @Test func editorialMarksAreProjectScopedFilterableAndSurviveReopen() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(newID())
         defer { try? FileManager.default.removeItem(at: root) }

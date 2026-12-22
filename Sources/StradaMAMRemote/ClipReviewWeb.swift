@@ -446,7 +446,7 @@ function reviewInspector(a) {
       try {a.review=(await json('/v1/assets/'+encodeURIComponent(a.id))).asset.review;} catch {}
     }
     if(form.isConnected)render(message);
-    if(castBin) {await refreshCastBin();} else {await loadClips(state.page?.offset || 0);}
+    if(castBin) {await refreshCastBin();} else {await loadClips(state.page?.offset || 0, true);}
   }
   render(); return form;
 }

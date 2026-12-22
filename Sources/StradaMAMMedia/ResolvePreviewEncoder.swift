@@ -285,7 +285,7 @@ public final class ResolvePreviewEncoder {
     private func fileStatus(_ input: FileHandle, expectedBytes: Int64) throws -> stat {
         var info = stat()
         guard fstat(input.fileDescriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size == expectedBytes else {
-            throw ResolvePreviewError("The camera file is no longer a regular file of the catalogued size.")
+            throw ResolvePreviewError("The camera file is no longer a regular file of the catalogued size.", isClipSpecific: true)
         }
         return info
     }
@@ -405,7 +405,7 @@ public final class ResolvePreviewEncoder {
             }
             guard SourceFingerprint.compute(path: originalURL.path) == fingerprint,
                   sameFile(before, try fileStatus(originalURL, expectedBytes: asset.fileSize)) else {
-                throw ResolvePreviewError("The original changed while its proxy was prepared. Scan it again.")
+                throw ResolvePreviewError("The original changed while its proxy was prepared. Scan it again.", isClipSpecific: true)
             }
             if let conform, let conformURL, let conformStatus {
                 guard try conform.verifiedURL(for: asset) == conformURL,

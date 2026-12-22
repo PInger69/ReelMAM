@@ -104,7 +104,9 @@ final class ProjectPreviews: @unchecked Sendable {
                  includeMountedMOV: Bool = false, retry: FailedRetry? = nil, projectVideos: [Asset]? = nil,
                  automatic: Bool = false) throws -> Int {
         guard !root.isEmpty, root.hasPrefix("/") else { throw ProjectError.folder }
-        guard try !registry.isScanning(id) else { throw ProjectError.busy }
+        // Clips already catalogued can queue while a scan runs: each render checks its original again before
+        // it starts. The mounted MOV batch covers a whole finished scan, so it still waits for one.
+        if includeMountedMOV, try registry.isScanning(id) { throw ProjectError.busy }
         if let retry {
             guard includeMountedMOV, assetID == nil, !retry.assetIDs.isEmpty,
                   retry.assetIDs.allSatisfy({ UUID(uuidString: $0) != nil }),
@@ -171,8 +173,10 @@ final class ProjectPreviews: @unchecked Sendable {
                 try db.execute(sql: """
                     INSERT INTO previewJob(projectID,assetID,revision,root,state,priority,name) VALUES(?,?,?,?,'queued',?,?)
                     ON CONFLICT(projectID,assetID) DO UPDATE SET revision=excluded.revision,root=excluded.root,state='queued',detail=NULL,
-                        priority=excluded.priority,name=excluded.name
-                    WHERE previewJob.state NOT IN ('queued','running')
+                        priority=CASE WHEN previewJob.state='queued' THEN min(previewJob.priority,excluded.priority) ELSE excluded.priority END,
+                        name=excluded.name
+                    WHERE (previewJob.state NOT IN ('queued','running')
+                           OR previewJob.state='queued' AND previewJob.revision<>excluded.revision)
                       AND NOT (? AND previewJob.state='failed' AND previewJob.revision=excluded.revision)
                     """, arguments: [id,asset.id,revision,rootURL.path,Int64(asset.width) * Int64(asset.height),asset.fileName,automatic])
                 count += db.changesCount

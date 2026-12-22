@@ -804,7 +804,9 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
   const markers = d.markers.map(m => h('div', { class: 'seg', onclick: () => openClip(id, m.inFrame * frame) },
     h('span', { class: 't' }, timecode(a.startTimecodeFrames + m.inFrame, a.frameRateNum, a.frameRateDen, a.dropFrame)), h('span', {}, [m.name, m.note].filter(Boolean).join(' — '))));
   const rangesByTag = new Map();
-  for (const t of d.tags.filter(t => t.kind !== 'shot').sort((x,y) => x.startSeconds - y.startSeconds)) {
+  // What S.A.M. found by itself is listed apart from tags people wrote.
+  const isFound = t => !!state.me.projectName && !t.userEdited && ['label','text'].includes(t.kind);
+  for (const t of d.tags.filter(t => t.kind !== 'shot' && !isFound(t)).sort((x,y) => x.startSeconds - y.startSeconds)) {
     const key = JSON.stringify([t.kind, t.label]);
     if (!rangesByTag.has(key)) rangesByTag.set(key, {label:t.label, ranges:[]});
     const ranges = rangesByTag.get(key).ranges, last = ranges[ranges.length - 1];
@@ -818,6 +820,7 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
     return h('details', {class:'tag-ranges'}, h('summary', {}, label + ' · ' + ranges.length + ' moments'), h('div', {class:'row'}, buttons));
   });
 
+  const foundGroup = foundInPicture(a, d.tags.filter(isFound), (start, end) => openClip(id, start, end));
   const tagForm=state.me.projectName && (state.me.canManageCurrentProject || state.me.projectRole==='editor') ? reviewTagForm(id,video,a) : null;
   const dl = h('button', { disabled: !a.proxy, onclick: async () => {
     status.textContent = 'Preparing your copy…';
@@ -864,6 +867,7 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
     similar,
     state.me.projectName ? reviewInspector(a) : null,
     (tagRows.length || tagForm) ? group('Tags',tagForm,...tagRows) : null,
+    foundGroup,
     group('Information', h('dl', {}, dt('Media type',a.mediaKind), dt('Reel', a.reelName || '—'), dt('Start timecode', a.mediaKind==='Video'?a.startTimecode + (a.dropFrame ? ' DF' : ''):'—'), dt('Audio', a.audioChannels + ' channels'),
       d.sourceOnline===false && d.lastKnownSourcePath ? dt('Last known source path',d.lastKnownSourcePath) : null,
       dt('Source size', bytes(a.originalBytes)), a.proxy && a.proxy.megabitsPerSecond ? dt('Proxy', a.proxy.megabitsPerSecond.toFixed(1) + ' Mbps') : '')),

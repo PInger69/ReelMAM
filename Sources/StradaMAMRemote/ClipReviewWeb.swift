@@ -372,6 +372,44 @@ function reviewTagForm(id,video,asset) {
     finally {save.disabled=false}
   }},input,save,result);
 }
+// Playing a moment redraws the inspector, so which moment comes next is kept here.
+const foundNext=new Map();
+function foundInPicture(a,tags,play) {
+  if(!tags.length)return null;
+  const editable=state.me.canManageCurrentProject || state.me.projectRole==='editor', note=h('p',{class:'status',role:'status'});
+  const list=(kind,title)=>{
+    const found=new Map();
+    for(const t of tags.filter(t=>t.kind===kind).sort((x,y)=>x.startSeconds-y.startSeconds)) {
+      if(!found.has(t.label))found.set(t.label,[]);
+      if(t.endSeconds>t.startSeconds)found.get(t.label).push(t);
+    }
+    if(!found.size)return null;
+    return h('div',{class:'found-tags'},h('h4',{},title),h('ul',{},Array.from(found,([label,ranges])=>{
+      const key=JSON.stringify([a.id,kind,label]);
+      const times=ranges.map(t=>sourceTC(a,t.startSeconds)+' – '+sourceTC(a,t.endSeconds)).join(', ');
+      const name=label+(ranges.length>1?' · '+ranges.length+' moments':'');
+      const chip=h('li',{},
+        ranges.length ? h('button',{type:'button',title:'Play '+times,'aria-label':'Play '+label+', '+times,onclick:()=>{
+          const next=foundNext.get(key) || 0, t=ranges[next % ranges.length]; foundNext.set(key,next+1); play(t.startSeconds,t.endSeconds);
+        }},name) : h('span',{},name),
+        editable ? h('button',{type:'button',class:'found-remove','aria-label':'Remove '+label,title:'Wrong? Remove from this clip',onclick:async e=>{
+          const button=e.currentTarget; button.disabled=true;
+          try {
+            await json('/v1/assets/'+encodeURIComponent(a.id)+'/tags?'+queryString({reject:label,kind}),{method:'POST'});
+            const box=chip.closest('.found-tags');
+            chip.remove(); if(!box.querySelector('li'))box.remove();
+            note.textContent='Removed '+label+' from this clip.';
+          } catch(err) {
+            if(err instanceof AuthError)return signedOut();
+            note.textContent=err.message; button.disabled=false;
+          }
+        }},'×') : null);
+      return chip;
+    })));
+  };
+  return h('section',{class:'group','aria-label':'Found by S.A.M.'},h('h3',{},'Found by S.A.M.'),
+    h('p',{class:'dim'},'Automatic, and sometimes wrong.'+(tags.some(t=>t.endSeconds>t.startSeconds)?' Click one to play it; times are approximate.':'')),list('label','In the picture'),list('text','On-screen text'),note);
+}
 function reviewInspector(a) {
   const form=h('section',{class:'group clip-review','aria-label':'Clip review'});
   const editable=state.me.canManageCurrentProject || state.me.projectRole==='editor';

@@ -1,6 +1,7 @@
 #if os(macOS)
 import CryptoKit
 import Foundation
+import GRDB
 import Testing
 import StradaMAMCore
 @testable import StradaMAMRemote
@@ -53,6 +54,30 @@ import StradaMAMCore
                 try projectCatalog.save(Asset(sourcePath:"/offline/Sound/Day01.wav", durationFrames:240))
                 try projectCatalog.syncFolderBins(root:"/offline/Shoot")
                 try projectCatalog.syncFolderBins(root:"/offline/Sound")
+            }
+            if let folder = ProcessInfo.processInfo.environment["SAM_PICTURE_UI"] {
+                // Stills from a folder of pictures, plus one clip with sampled frames, tagged as the host does it.
+                let pictures = try FileManager.default.contentsOfDirectory(at:URL(fileURLWithPath:folder), includingPropertiesForKeys:nil)
+                    .filter { $0.pathExtension == "jpg" }.sorted { $0.path < $1.path }
+                for picture in pictures {
+                    let bytes = try Data(contentsOf:picture)
+                    let still = try projectCatalog.save(Asset(sourcePath:"/offline/Pictures/" + picture.lastPathComponent, width:1920, height:1080))
+                    try await projectCatalog.db.write { try $0.execute(sql:"INSERT INTO clipPoster(assetID,revision,jpeg,version) VALUES (?,?,?,'1')",
+                        arguments:[still.id,"size:\(still.fileSize)",bytes]) }
+                }
+                let reel = try projectCatalog.save(Asset(sourcePath:"/offline/Pictures/Reel.mov", width:1920, height:1080, durationFrames:240*pictures.count))
+                let record = ProxyRecord(assetID:reel.id,path:"/offline/Reel-proxy.mov",preset:.remoteHEVC,status:.ready)
+                try projectCatalog.save(record)
+                try await projectCatalog.db.write { db in
+                    try db.execute(sql:"INSERT INTO visualGeneration(proxyID,revision,model,nextFrame,complete) VALUES (?,'1','fixture',1,1)", arguments:[record.id])
+                    for (index,picture) in pictures.enumerated() {
+                        try db.execute(sql:"INSERT INTO visualSample(proxyID,frame,vector,thumbnail) VALUES (?,?,X'00',?)",
+                                       arguments:[record.id,index*240,try Data(contentsOf:picture)])
+                    }
+                }
+                try projectCatalog.syncFolderBins(root:"/offline/Pictures")
+                let tagger = PictureTagBackfill()
+                while try await tagger.run(projects:#require(api.projects)) {}
             }
             data["clip"] = clip.id
             data["project"] = project.id

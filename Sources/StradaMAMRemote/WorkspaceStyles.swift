@@ -256,6 +256,11 @@ td.num { color:var(--secondary); }
 .face-card button { flex:none; }
 .faces footer { display:flex; gap:8px; align-items:center; margin-top:10px; }
 @media(max-width:640px) { .people-open .content { grid-column:1; } }
+.found-tags h4 { margin:10px 0 5px; font-size:12px; font-weight:500; color:var(--secondary); }
+.found-tags ul { display:flex; flex-wrap:wrap; gap:6px; margin:0; padding:0; list-style:none; }
+.found-tags li { display:inline-flex; max-width:100%; border:1px solid var(--separator); border-radius:6px; }
+.found-tags li > * { height:auto; min-width:0; border:0; background:none; box-shadow:none; padding:4px 8px; overflow-wrap:anywhere; text-align:left; white-space:normal; }
+.found-tags li > .found-remove { flex:none; padding:4px 8px 4px 2px; color:var(--secondary); }
 .tag-ranges summary { cursor:pointer; margin:6px 0; }
 .cast-entry, .tag-entry { display:flex; align-items:baseline; gap:8px; margin:5px 0; }
 .face-card .row:empty, .face-card [role=status]:empty { display:none; }

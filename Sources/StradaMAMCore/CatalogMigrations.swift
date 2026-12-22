@@ -339,6 +339,9 @@ extension Catalog {
                 );
                 """)
         }
+        migrator.registerMigration("v24-picture-tags") { db in
+            try Self.installPictureTags(db)
+        }
         return migrator
     }
 }

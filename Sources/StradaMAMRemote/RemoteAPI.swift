@@ -319,6 +319,12 @@ public final class RemoteAPI: @unchecked Sendable {
                 return .error(403, "project editor access required")
             }
             guard let reviewer = grant.initials ?? (projectOwner != nil ? grant.name : nil) else { return .error(428, "set initials first") }
+            if p[2] == "tags", let found = request.query["reject"] {
+                guard let kind = TagKind(rawValue: request.query["kind"] ?? "") else { return .error(400, "Choose a tag to remove") }
+                do { try catalog.rejectPictureTag(assetID: p[1], kind: kind, label: found, by: reviewer); return json(["removed": found]) }
+                catch ClipReviewError.missing { return .error(404, "Clip unavailable") }
+                catch ClipReviewError.invalid { return .error(400, "Choose a tag to remove") }
+            }
             if p[2] == "tags" {
                 guard let label = request.query["label"], let raw = request.query["seconds"], let seconds = Double(raw) else { return .error(400,"Enter a tag and clip time") }
                 do { return json(try catalog.addReviewTag(assetID:p[1],label:label,seconds:seconds)) }

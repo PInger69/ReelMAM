@@ -388,7 +388,12 @@ public final class Catalog: Sendable {
         for segment in try TranscriptSegment.filter(Column("assetID") == assetID).fetchAll(db) {
             try add(.transcript, segment.startSeconds, segment.text)
         }
-        for tag in try SceneTag.filter(Column("assetID") == assetID && Column("kind") != TagKind.shot.rawValue).fetchAll(db) {
+        // S.A.M.'s own findings repeat through a long clip. One entry each keeps search limits for clips.
+        let scanned = try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM pictureTagScan WHERE assetID=?)", arguments: [assetID]) ?? false
+        var indexed = Set<String>()
+        for tag in try SceneTag.filter(Column("assetID") == assetID && Column("kind") != TagKind.shot.rawValue)
+            .order(Column("startSeconds")).fetchAll(db) {
+            if scanned, !tag.userEdited, !indexed.insert(tag.kind.rawValue + "\n" + tag.label).inserted { continue }
             try add(.tag, tag.startSeconds, tag.label)
         }
         for marker in try Marker.filter(Column("assetID") == assetID).fetchAll(db) {

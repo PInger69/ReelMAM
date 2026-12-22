@@ -77,6 +77,7 @@ final class RemoteSharingModel {
     private var posterTask: Task<Void, Never>?
     private var reviewTask: Task<Void, Never>?
     private var faceTask: Task<Void, Never>?
+    private var pictureTagTask: Task<Void, Never>?
 
     private weak var appModel: AppModel?
     private var notedAnchor: AuditAnchor?
@@ -179,6 +180,14 @@ final class RemoteSharingModel {
                 reviewTask = Task(priority: .utility) { [weak self] in
                     while !Task.isCancelled, let root = self?.proxyFolder {
                         let advanced = (try? await hub.prepareNextReview(proxyRoot: root)) ?? false
+                        try? await Task.sleep(for: advanced ? .milliseconds(200) : .seconds(30))
+                    }
+                }
+            }
+            if let hub {
+                pictureTagTask = Task.detached(priority: .background) {
+                    while !Task.isCancelled {
+                        let advanced = (try? await hub.tagPendingPictures()) ?? false
                         try? await Task.sleep(for: advanced ? .milliseconds(200) : .seconds(30))
                     }
                 }

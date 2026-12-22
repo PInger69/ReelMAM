@@ -56,6 +56,7 @@ const clipBatch = {scope:null, all:false, ids:new Set(), excluded:new Set(), pen
 function clipBatchParams() {
   const params=clipFilterParams();
   if(state.q)params.set('q',state.q);
+  if(browsingBin())params.set('direct','1');
   return params;
 }
 function clipBatchCount() {
@@ -135,7 +136,7 @@ document.addEventListener('mousedown',event=>{
 document.addEventListener('pointerdown',event=>{
   const main=document.getElementById('main');
   if(event.button!==0 || !main || !canSelectClipBatch() || clipBatch.pending || !(event.target instanceof Element))return;
-  if(!main.contains(event.target) || event.target.closest('[data-asset],button,a,input,select,textarea,summary,details,video,.clip-batch'))return;
+  if(!main.contains(event.target) || event.target.closest('[data-asset],[data-bin],button,a,input,select,textarea,summary,details,video,.clip-batch'))return;
   if(!main.querySelector('[data-asset]'))return;
   const additive=event.shiftKey || event.metaKey || event.ctrlKey;
   const before=new Set(clipBatch.ids), startX=event.clientX, startY=event.clientY;
@@ -640,8 +641,8 @@ function updateClipAvailability(items, catalog=false) {
     row.querySelector('.clip-availability')?.replaceChildren(...clipAvailabilityBadges(asset).filter(Boolean));
   }
 }
-function clipTiles(page) {
-  return h('div',{class:'clip-tiles'},page.items.map(a=>{
+function clipTiles(page, bins=[]) {
+  return h('div',{class:'clip-tiles'},bins,page.items.map(a=>{
     const hit=page.matches?.[a.id];
     return h('button',{class:'clip-tile'+(state.selected===a.id?' on':''),'data-asset':a.id,
       onclick:event=>chooseCatalogClip(event,a,hit),ondblclick:event=>{if(!event.metaKey && !event.ctrlKey)expandPlayer(a.id,hit?.timeSeconds);}},

@@ -90,8 +90,8 @@ extension Catalog {
     }
 
     /// The clips a bin shows: for a smart bin, everything matching its search; otherwise the
-    /// clips placed in it and in the bins nested inside it.
-    public func assetIDs(inBin binID: String) throws -> Set<String> {
+    /// clips placed in it and, unless `includingNested` is false, in the bins nested inside it.
+    public func assetIDs(inBin binID: String, includingNested: Bool = true) throws -> Set<String> {
         let all = try bins()
         guard let bin = all.first(where: { $0.id == binID }) else { return [] }
         if let people = bin.castPeople { return try castAssetIDs(people) }
@@ -99,7 +99,7 @@ extension Catalog {
             return Set(try search(query, limit: 5000).map(\.assetID))
         }
         var ids = [binID]
-        var frontier = [binID]
+        var frontier = includingNested ? [binID] : []
         while !frontier.isEmpty {
             let children = all.filter { $0.parentID.map(frontier.contains) ?? false }.map(\.id)
             ids += children

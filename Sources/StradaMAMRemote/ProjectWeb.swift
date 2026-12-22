@@ -132,6 +132,70 @@ async function showResolvePanelConnection(trigger) {
     status.textContent=error.message;
   }
 }
+// ---- pane dividers -------------------------------------------------------
+// Drag a divider to resize the sidebar or the clip inspector; the clip list takes the rest. Arrow keys
+// move a focused divider and a double-click restores its usual width. Widths are kept on this device.
+const paneLimits = {side:{min:170,max:560,name:'Sidebar width'}, detail:{min:300,max:4000,name:'Clip inspector width'}};
+const listMinimum = 320;
+const paneWidths = (() => {
+  try {
+    const saved=JSON.parse(localStorage.getItem('sam.paneWidths') || '{}');
+    return Object.fromEntries(Object.entries(saved).filter(([pane,width])=>paneLimits[pane] && Number.isFinite(width)));
+  } catch {return {};}
+})();
+function fitPanes() {
+  const between=(low,value,high)=>Math.round(Math.max(low,Math.min(value,Math.max(low,high))));
+  const stacked=innerWidth<=1100;
+  const side=between(paneLimits.side.min,paneWidths.side ?? (stacked?180:224),
+    Math.min(paneLimits.side.max,innerWidth-listMinimum-(stacked?0:paneLimits.detail.min)));
+  const detail=between(paneLimits.detail.min,paneWidths.detail ?? Math.min(1080,Math.max(380,innerWidth*.42)),innerWidth-side-listMinimum);
+  const fitted={side,detail};
+  for(const [pane,width] of Object.entries(fitted)) {
+    document.documentElement.style.setProperty('--'+pane+'-width',width+'px');
+    document.querySelector('.pane-divider.'+pane)?.setAttribute('aria-valuenow',String(width));
+  }
+  return fitted;
+}
+function savePanes() {
+  try {localStorage.setItem('sam.paneWidths',JSON.stringify(paneWidths));} catch {}
+}
+function paneDivider(pane) {
+  const {min,max,name}=paneLimits[pane];
+  const outward=pane==='side'?1:-1;
+  const resize=width=>{paneWidths[pane]=width;paneWidths[pane]=fitPanes()[pane];};
+  const divider=h('div',{class:'pane-divider '+pane,role:'separator',tabindex:'0','aria-orientation':'vertical',
+    'aria-label':name,'aria-valuemin':min,'aria-valuemax':max,'aria-valuenow':fitPanes()[pane],title:'Drag to resize. Double-click to reset.',
+    ondblclick:()=>{delete paneWidths[pane];fitPanes();savePanes();},
+    onkeydown:event=>{
+      const step={ArrowLeft:-16,ArrowRight:16}[event.key];
+      if(!step)return;
+      event.preventDefault(); event.stopPropagation();
+      resize(fitPanes()[pane]+step*outward); savePanes();
+    },
+    onpointerdown:event=>{
+      if(event.button!==0)return;
+      event.preventDefault();
+      divider.focus({preventScroll:true});
+      divider.setPointerCapture(event.pointerId);
+      const from=event.clientX, width=fitPanes()[pane];
+      let moved=false;
+      document.documentElement.classList.add('resizing-panes');
+      const move=e=>{
+        if(!moved && Math.abs(e.clientX-from)<2)return;
+        moved=true; resize(width+(e.clientX-from)*outward);
+      };
+      const end=()=>{
+        divider.removeEventListener('pointermove',move);
+        divider.removeEventListener('lostpointercapture',end);
+        document.documentElement.classList.remove('resizing-panes');
+        if(moved)savePanes();
+      };
+      divider.addEventListener('pointermove',move);
+      divider.addEventListener('lostpointercapture',end);
+    }});
+  return divider;
+}
+addEventListener('resize',()=>{fitPanes();});
 function workspaceSidebar({active='clips', projectName=null, libraryNav=null}={}) {
   const me=state.me || {}, owner=!!me.canManageProjects;
   const canManageProject=!!(selectedProject && projectName && me.canManageCurrentProject);
@@ -164,7 +228,7 @@ function workspaceSidebar({active='clips', projectName=null, libraryNav=null}={}
     }},studio,context,libraryNav),
     h('div',{class:'account',id:'workspace-account'},h('span',{class:'avatar','aria-hidden':'true'},me.initials || (me.name || 'S').slice(0,1).toUpperCase()),
       h('span',{class:'who',title:me.name || ''},me.accountID?(me.name || 'My workspace'):owner?'Studio owner':(me.name || 'Editor')),
-      !window.samSample?h('button',{class:'workspace-signout',onclick:signOut,title:'Sign out'},'Sign Out'):null));
+      !window.samSample?h('button',{class:'workspace-signout',onclick:signOut,title:'Sign out'},'Sign Out'):null),paneDivider('side'));
 }
 function updateWorkspaceNavigation(active) {
   document.querySelectorAll('.workspace-context [data-workspace-view]').forEach(link=>{
@@ -471,9 +535,16 @@ async function projectSettings() {
 }
 """#
     static let projectCSS = """
-    .window {grid-template-columns:224px minmax(300px,1fr) clamp(380px,42vw,1080px)}
+    .window {grid-template-columns:var(--side-width,224px) minmax(0,1fr) var(--detail-width,clamp(380px,42vw,1080px))}
+    .pane-divider {position:absolute;z-index:3;top:0;bottom:0;right:-6px;width:9px;cursor:col-resize;touch-action:none;outline:none}
+    .pane-divider::before {content:'';position:absolute;top:0;bottom:0;left:2px;width:2px;background:transparent}
+    .pane-divider::after {content:'';position:absolute;top:calc(50% - 18px);left:1px;width:4px;height:36px;border-radius:2px;background:var(--tertiary)}
+    .pane-divider:hover::before,.pane-divider:focus-visible::before,.resizing-panes .pane-divider:focus::before {background:var(--accent)}
+    .pane-divider:hover::after,.pane-divider:focus-visible::after,.resizing-panes .pane-divider:focus::after {background:var(--accent)}
+    .resizing-panes,.resizing-panes * {cursor:col-resize!important;user-select:none;-webkit-user-select:none}
+    .people-open .pane-divider.detail {display:none}
     .project-content [hidden] {display:none}
-    .workspace-sidebar {width:224px;min-width:0;font-size:13px}
+    .workspace-sidebar {position:relative;min-width:0;font-size:13px}
     .workspace-brand-row {display:flex;align-items:center;gap:6px;padding-right:12px}
     .workspace-brand {display:flex;align-items:baseline;gap:9px;padding:23px 20px 22px;text-decoration:none;color:var(--text);font-size:18px;font-weight:750;letter-spacing:.02em}
     .workspace-brand span {font-size:10px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--secondary)}
@@ -495,7 +566,7 @@ async function projectSettings() {
     .workspace-context .resolve-panel-connect:hover {background:var(--hover)}
     .workspace-scroll {flex:1;overflow:auto;padding:0 12px 16px}
     .workspace-sidebar nav {padding:0;overflow:visible;max-height:none}
-    .workspace-global {display:grid;gap:5px;padding-bottom:18px!important;border-bottom:1px solid var(--separator)}
+    .workspace-global {display:grid;grid-template-columns:minmax(0,1fr);gap:5px;padding-bottom:18px!important;border-bottom:1px solid var(--separator)}
     .workspace-projects summary {cursor:pointer;list-style:none}
     .workspace-projects summary::after {content:'';margin-left:auto;width:6px;height:6px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:rotate(-45deg)}
     .workspace-projects[open] summary::after {transform:rotate(45deg)}
@@ -506,6 +577,7 @@ async function projectSettings() {
     .workspace-project span:last-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .workspace-project .icon {color:var(--secondary)}
     .workspace-project-list p {margin:6px 11px}
+    .workspace-link>span:last-child {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .workspace-link {display:flex;align-items:center;gap:10px;min-height:36px;padding:0 11px;border-radius:7px;text-decoration:none;color:var(--text);font-weight:500}
     .workspace-symbol {display:inline-flex;flex:none;width:17px;justify-content:center;font-size:17px;color:var(--secondary)}
     .workspace-link:hover {background:var(--hover)}
@@ -513,7 +585,7 @@ async function projectSettings() {
     .workspace-link.is-current .workspace-symbol {color:var(--accent)}
     .workspace-context {padding-top:22px}
     .workspace-context h2 {font-size:12px;font-weight:650;color:var(--secondary);margin:0 11px 10px;overflow-wrap:anywhere}
-    .workspace-context nav {display:grid;gap:4px}
+    .workspace-context nav {display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
     .workspace-sidebar #side {padding-top:16px}
     .workspace-sidebar .item {height:32px;width:100%;box-sizing:border-box}
     .workspace-signout {font-size:10px;padding:4px 7px;white-space:nowrap}
@@ -525,7 +597,7 @@ async function projectSettings() {
     .workspace-text-link {color:var(--secondary);font-size:12px;text-decoration:none;padding:8px}
     .workspace-text-link:hover {color:var(--accent);text-decoration:underline}
     .workspace-sidebar :is(a,button,summary):focus-visible,.project-content a:focus-visible,.project-content button:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
-    .project-shell {display:grid;grid-template-columns:224px minmax(0,1fr);height:100dvh;background:var(--window);color:var(--text)}
+    .project-shell {display:grid;grid-template-columns:var(--side-width,224px) minmax(0,1fr);height:100dvh;background:var(--window);color:var(--text)}
     .project-scroll {min-width:0;overflow:auto}
     .project-content {max-width:1000px;margin:0 auto;padding:32px 36px 60px}
     .project-heading {display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:10px}
@@ -582,16 +654,14 @@ async function projectSettings() {
     .project-source {display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:8px;padding:8px 0}
     .project-source strong {overflow-wrap:anywhere}.project-source small {grid-column:1/-1}
     @media(max-width:760px) {
-      .project-shell {grid-template-columns:180px minmax(0,1fr)}
-      .workspace-sidebar {width:180px}
       .workspace-brand {padding:20px 14px;font-size:16px}.workspace-brand span {display:none}
       .project-content {padding:24px 18px}.project-heading {align-items:flex-start;flex-wrap:wrap}
     }
     .compact-menu,.compact-back,.compact-filters {display:none}
     .filter-choices {display:contents}
     @media (min-width:641px) and (max-width:1100px) {
-      .window {grid-template-columns:180px minmax(0,1fr)}
-      .window>.workspace-sidebar {width:auto}
+      .window {grid-template-columns:var(--side-width,180px) minmax(0,1fr)}
+      .pane-divider.detail {display:none}
       .window .workspace-brand span {display:none}
     }
     @media (max-width:640px), (max-height:500px) and (max-width:960px) and (pointer:coarse) {
@@ -600,6 +670,7 @@ async function projectSettings() {
         html {font:-apple-system-body}
         body {font-size:1rem}
       }
+      .pane-divider {display:none}
       .project-shell,.window {display:flex;flex-direction:column;height:100dvh;min-height:0;overflow:hidden}
       .workspace-sidebar {position:relative;z-index:3;width:auto;flex:none;max-height:65dvh;border:0;border-bottom:1px solid var(--separator)}
       .workspace-brand-row {display:flex;align-items:center;justify-content:space-between;padding:0 16px;gap:12px}

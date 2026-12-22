@@ -43,6 +43,17 @@ import StradaMAMCore
                 try FileManager.default.copyItem(at: URL(fileURLWithPath: movie), to: proxy)
                 try projectCatalog.save(ProxyRecord(assetID:clip.id,path:proxy.path,preset:.h264_720,status:.ready))
             }
+            if ProcessInfo.processInfo.environment["SAM_FOLDER_UI"] == "1" {
+                // Nested folders, some holding only folders, for the sidebar tree and the bins in the clip area.
+                for (folder, count) in [("", 2), ("/Day 01", 3), ("/Day 01/A Cam", 14), ("/Day 01/B Cam/Card 1", 4), ("/Day 02 with a long folder name to shorten", 5)] {
+                    for number in 1...count {
+                        try projectCatalog.save(Asset(sourcePath:"/offline/Shoot\(folder)/A0\(count)_C00\(number).mov", width:1920, height:1080, frameRate:.fps24, durationFrames:240))
+                    }
+                }
+                try projectCatalog.save(Asset(sourcePath:"/offline/Sound/Day01.wav", durationFrames:240))
+                try projectCatalog.syncFolderBins(root:"/offline/Shoot")
+                try projectCatalog.syncFolderBins(root:"/offline/Sound")
+            }
             data["clip"] = clip.id
             data["project"] = project.id
             for surface in ["browser","desktop"] {

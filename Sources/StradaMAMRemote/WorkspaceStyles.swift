@@ -86,14 +86,16 @@ input.initials { width:120px; text-transform:uppercase; }
 .item .name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .item .count { color:var(--secondary); font-variant-numeric:tabular-nums; font-size:12px; }
 .item.on { background:var(--sidebar-on); }
-.item.d1 { padding-left:24px; } .item.d2 { padding-left:40px; } .item.d3 { padding-left:56px; } .item.d4 { padding-left:72px; }
+.item { user-select:none; -webkit-user-select:none; }
+.item.d0 { padding-left:4px; } .item.d1 { padding-left:8px; } .item.d2 { padding-left:22px; } .item.d3 { padding-left:36px; } .item.d4 { padding-left:50px; }
 .account { display:flex; align-items:center; gap:8px; padding:10px 12px; border-top:1px solid var(--separator); }
 .avatar { flex:none; width:26px; height:26px; border-radius:50%; background:var(--tertiary); color:#fff;
   display:flex; align-items:center; justify-content:center; font-size:10.5px; font-weight:600; }
 .account .who { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
 /* Content: toolbar over the clip list */
-.content { display:flex; flex-direction:column; min-width:0; min-height:0; }
+/* Each pane lays itself out for its own width, not the window's. Above the inspector so the divider on its edge stays reachable. */
+.content { position:relative; z-index:1; container:content / inline-size; display:flex; flex-direction:column; min-width:0; min-height:0; }
 .toolbar { display:flex; align-items:center; gap:10px; height:52px; padding:0 14px 0 18px; background:var(--toolbar); border-bottom:1px solid var(--separator); }
 .toolbar .titles { flex:1; min-width:0; }
 .toolbar h1 { font-size:15px; font-weight:700; letter-spacing:-.01em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -168,7 +170,7 @@ td.num { color:var(--secondary); }
 /* Inspector */
 .inspector { min-height:0; overflow:auto; background:var(--inspector); border-left:1px solid var(--separator); }
 .viewer { background:#101112; display:grid; place-items:center; }
-.inspector:not(.full-player) .viewer :is(video,img) { width:100%; height:min(53vh,26vw); object-fit:contain; }
+.inspector:not(.full-player) .viewer :is(video,img) { width:100%; height:auto; aspect-ratio:16/9; max-height:53vh; object-fit:contain; }
 .review-toolbar {display:flex; gap:6px; flex-wrap:wrap; align-items:center; padding:7px 12px; border-bottom:1px solid var(--separator);}
 .review-toolbar select,.review-choice select {font:inherit; color:inherit; background:var(--field); border:1px solid var(--separator); border-radius:6px; min-height:27px; max-width:100%;}
 .review-toolbar button {height:27px;}
@@ -190,10 +192,37 @@ td.num { color:var(--secondary); }
 .side-menu {position:fixed;top:auto;z-index:50;min-width:180px;}
 .clip-marquee {position:fixed;z-index:40;pointer-events:none;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 15%,transparent);border-radius:2px;}
 .locked-badge {color:var(--secondary);border-color:currentColor;}
-/* A folder that holds folders opens and closes; the chevron says which. */
-.item[aria-expanded]::after {content:'';flex:none;width:5px;height:5px;margin-left:4px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:rotate(-45deg);opacity:.7;}
-.item[aria-expanded="true"]::after {transform:rotate(45deg);}
+/* The arrow opens and closes a folder in the tree without changing what the clip area shows. */
+.twirl {flex:none;display:grid;place-items:center;align-self:stretch;width:18px;margin-right:-5px;}
+.twirl::before {content:'';width:5px;height:5px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);opacity:.7;}
+.twirl:hover::before {opacity:1;}
+.twirl.leaf::before {display:none;}
+.item[aria-expanded="true"]>.twirl::before {transform:rotate(45deg);}
+.item.picked,.bin-tile.picked {box-shadow:inset 0 0 0 1.5px var(--accent);}
+/* Bins inside the open bin, and the way back up. */
+.bin-trail {display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:8px 12px 0;color:var(--secondary);}
+.bin-trail button {max-width:100%;overflow:hidden;text-overflow:ellipsis;padding:0 6px;background:transparent;box-shadow:none;}
+.bin-trail button:hover {background:var(--hover);}
+.bin-trail strong {padding:0 6px;color:var(--text);overflow-wrap:anywhere;}
+.bin-tile {display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;user-select:none;-webkit-user-select:none;}
+.bin-tile .clip-poster {display:grid;place-items:center;background:var(--field);}
+.bin-tile .icon {width:44px;height:44px;color:var(--accent);}
+#main tr.bin-row td {user-select:none;-webkit-user-select:none;}
+#main tr.bin-row .icon {width:18px;height:18px;color:var(--accent);}
+#main tr.bin-row.picked td {background:color-mix(in srgb,var(--accent) 15%,var(--window));}
+#main :is(th,td):first-child {min-width:250px;}
+@container content (max-width:760px) { #main .minor {display:none;} }
+/* Phones have their own toolbar layout. */
+@media (min-width:641px) {
+@container content (max-width:480px) {
+  .toolbar {height:auto;flex-wrap:wrap;padding:8px 12px;}
+  .toolbar .titles {flex:1 0 100%;}
+  .toolbar .search {flex:1 1 140px;}
+  .review-toolbar .layout-switch {margin-left:0;}
+}
+}
 .cast-bin-open .clip-batch,.people-open .clip-batch {display:none;}
+#main tr.on.clip-batch-selected td {color:var(--text);}
 #main tr.clip-batch-selected td,#main .clip-tile.clip-batch-selected {background:color-mix(in srgb,var(--accent) 15%,var(--window));}
 .cast-bin-open .layout-switch,.people-open .review-toolbar {display:none;}
 .review-choice,.review-read {display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:7px 0;}
@@ -232,7 +261,7 @@ td.num { color:var(--secondary); }
 .face-card .row:empty, .face-card [role=status]:empty { display:none; }
 .face-card .row { flex-wrap:wrap; }
 video { display:block; width:100%; max-height:46vh; background:#000; }
-.transport { display:flex; align-items:baseline; gap:10px; padding:10px 16px 0; }
+.transport { display:flex; flex-wrap:wrap; align-items:baseline; gap:10px; padding:10px 16px 0; }
 .tc { font:600 19px ui-monospace, "SF Mono", Menlo, monospace; letter-spacing:.02em; }
 .hint { color:var(--secondary); font-size:11px; }
 .head { padding:10px 16px 12px; border-bottom:1px solid var(--separator); }
@@ -274,7 +303,7 @@ dt { color:var(--secondary); text-align:right; } dd { margin:0; overflow-wrap:an
   html, body { height:auto; }
   .window { grid-template-columns:200px minmax(0,1fr); grid-template-rows:minmax(260px,46vh) auto; height:auto; min-height:100vh; }
   .inspector { grid-column:1/-1; border-left:0; border-top:1px solid var(--separator); }
-  .inspector:not(.full-player) .viewer :is(video,img) { height:min(60vh,56vw); }
+  .inspector:not(.full-player) .viewer :is(video,img) { max-height:60vh; }
 }
 @media (max-width:640px) {
   .window { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(240px,44vh) auto; }

@@ -189,7 +189,7 @@ extension RemoteAPI {
                 .filter { seen.insert($0).inserted }
         }
         if let bin = query["bin"] {
-            let members = try Set(catalog.assetIDs(inBin: bin).map { recoveredIDs[$0] ?? $0 })
+            let members = try Set(catalog.assetIDs(inBin: bin, includingNested: query["direct"] != "1").map { recoveredIDs[$0] ?? $0 })
             chosen = chosen.map { $0.filter(members.contains) } ?? members.sorted()
         }
 

@@ -216,7 +216,8 @@ function buildLayout() {
           me.projectName ? h('div',{class:'sub',id:'project-scan-status',role:'status'}) : null),
         day, h('div', { class: 'search' }, search)),
       reviewToolbar(),clipBatchToolbar(),
-      h('div', { class: 'list' }, h('section',{id:'cast-bin'}), h('section', {class:'faces', id:'faces', hidden:''}), h('div', { id: 'visual' }), h('div', { id: 'main' }))),
+      h('div', { class: 'list' }, h('section',{id:'cast-bin'}), h('section', {class:'faces', id:'faces', hidden:''}), h('div', { id: 'visual' }), h('div', { id: 'main' })),
+      paneDivider('detail')),
     h('aside', { class: 'inspector', id: 'detail', 'aria-label': 'Clip' }, nothingChosen())));
   drawBins();
   if (me.canNameFaces) refreshFaces();
@@ -237,32 +238,96 @@ async function signOut() {
 
 // ---- bins ----------------------------------------------------------------
 async function loadBins() { try { state.bins = await json('/v1/bins'); } catch (e) { state.bins = []; } }
-// Folders that hold folders start closed. A click opens one, the next click closes it; kept for this session.
+// Folders that hold folders start closed; which ones are open is kept for this session.
 const openFolders = (() => { try { return new Set(JSON.parse(sessionStorage.getItem('sam.openFolders') || '[]')); } catch { return new Set(); } })();
-function toggleFolder(id) {
-  if (openFolders.has(id)) openFolders.delete(id); else openFolders.add(id);
+let pickedBin = '';
+// A finger has no double-click, so a tap opens the bin there.
+const opensOnTap = event => compactReview.matches || event.pointerType === 'touch' || matchMedia('(pointer:coarse)').matches;
+function setFolderOpen(id, open) {
+  if (open) openFolders.add(id); else openFolders.delete(id);
   try { sessionStorage.setItem('sam.openFolders', JSON.stringify([...openFolders])); } catch {}
 }
+function twirlBin(id) {
+  setFolderOpen(id, !openFolders.has(id)); drawBins();
+  document.querySelector('.sidebar .item[data-bin="' + CSS.escape(id) + '"]')?.focus({ preventScroll: true });
+}
+// Marks the bin without redrawing: a redraw between two clicks would swallow the double-click.
+function pickBin(id) {
+  pickedBin = id;
+  for (const el of document.querySelectorAll('[data-bin]')) el.classList.toggle('picked', !!id && el.dataset.bin === id);
+}
+const childBins = id => state.bins.filter(b => (b.parentID || '') === id);
+function binPath(id) {
+  const path = [];
+  for (let b = state.bins.find(x => x.id === id); b && !path.includes(b); b = state.bins.find(x => x.id === b.parentID)) path.unshift(b);
+  return path;
+}
+// Opens a bin one level down in the tree and shows its contents in the clip area.
+// Opening the bin already on show closes it in the tree again.
+function openBin(id) {
+  const bin = state.bins.find(b => b.id === id);
+  const showing = !!id && state.binId === id && !faceView && !castBin && !state.q && !state.day;
+  pickedBin = id;
+  binPath(id).slice(0, -1).forEach(b => setFolderOpen(b.id, true));
+  if (id && childBins(id).length) setFolderOpen(id, !(showing && openFolders.has(id)));
+  if (bin?.castPeople) { enterCastBin(bin); return; }
+  if (showing) { drawBins(); return; }
+  if (castBin) { closeCastBin(); clearClip(); if (state.me.canNameFaces) refreshFaces(); }
+  if (faceView) setFaceView(false);
+  clearTimeout(searchTimer); state.q = ''; state.day = '';
+  document.querySelector('.toolbar input[type=search]').value = '';
+  document.querySelector('.toolbar input[type=date]').value = '';
+  state.binId = id; drawBins();
+  document.querySelector('.list').scrollTop = 0;
+  void loadClips();
+}
+// An open bin lists its own clips and the bins inside it. A search or filter looks through every level below.
+const browsingBin = () => !!state.binId && !state.q && !state.day && !Object.keys(reviewFilters).length;
+function binTrail() {
+  const path = binPath(state.binId), parent = path.at(-2)?.id || '';
+  return h('nav', { class: 'bin-trail', 'aria-label': 'Bin path' },
+    h('button', { type: 'button', class: 'bin-up', title: 'Up one level', 'aria-label': 'Up one level', onclick: () => openBin(parent) }, '↑'),
+    h('button', { type: 'button', onclick: () => openBin('') }, state.me.projectName || 'All Clips'),
+    path.map((b, i) => [h('span', { 'aria-hidden': 'true' }, '›'),
+      i === path.length - 1 ? h('strong', {}, b.name) : h('button', { type: 'button', onclick: () => openBin(b.id) }, b.name)]));
+}
+const binEvents = b => ({ 'data-bin': b.id, title: b.name + ' — double-click to open',
+  onclick: e => { if (e.detail === 0 || opensOnTap(e)) openBin(b.id); else pickBin(b.id); },
+  ondblclick: e => { if (!opensOnTap(e)) openBin(b.id); },
+  oncontextmenu: e => sideItemMenu(e, b) });
+const binSize = b => [childBins(b.id).length ? plural(childBins(b.id).length, 'folder', 'folders') : null, b.count == null ? null : plural(b.count, 'clip', 'clips')].filter(Boolean).join(' · ');
+const binTiles = bins => bins.map(b => h('button', { type: 'button', class: 'clip-tile bin-tile' + (pickedBin === b.id ? ' picked' : ''), ...binEvents(b) },
+  h('span', { class: 'clip-poster' }, icon(b.isSmart ? 'smart' : 'folder')), h('strong', {}, b.name), h('small', {}, binSize(b))));
+const binRows = (bins, columns) => bins.map(b => h('tr', { class: 'bin-row' + (pickedBin === b.id ? ' picked' : ''), tabindex: '0', ...binEvents(b),
+    onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); openBin(b.id); } } },
+  h('td', { class: 'name' }, icon(b.isSmart ? 'smart' : 'folder'), h('span', { class: 'clip-filename' }, b.name)), h('td', {}, b.isFolder ? 'Folder' : 'Bin'),
+  h('td', { colspan: String(columns - 2), class: 'num' }, binSize(b))));
 function drawBins() {
   const side = document.getElementById('side');
   const children = id => state.bins.filter(b => (b.parentID || '') === id);
   const rows = [];
-  const item = (label, kind, id, count, depth) => h('div', { class: 'item d' + Math.min(depth, 4) + (!faceView && (!castBin || castBin.saved?.id===id) && state.binId === id ? ' on' : ''), role: 'button', tabindex: '0',
-    'aria-expanded': id && children(id).length ? String(openFolders.has(id)) : null,
-    onclick: () => {
-      if (id && children(id).length) toggleFolder(id);
-      const saved=state.bins.find(b=>b.id===id);
-      if(saved?.castPeople) { enterCastBin(saved); return; }
-      if(castBin){closeCastBin(); clearClip(); if(state.me.canNameFaces)refreshFaces();}
-      if(faceView)setFaceView(false);
-      clearTimeout(searchTimer); state.q=''; state.day='';
-      document.querySelector('.toolbar input[type=search]').value='';
-      document.querySelector('.toolbar input[type=date]').value='';
-      state.binId=id; drawBins(); loadClips();
-    }, onkeydown: e => { if (e.key === 'Enter') e.currentTarget.click(); },
-    oncontextmenu: e => { if (id) sideItemMenu(e, state.bins.find(b => b.id === id)); },
-    title: (b => b?.location ? label + ' — in ' + b.location : null)(id && state.bins.find(b => b.id === id)) },
-    icon(kind), h('span', { class: 'name' }, label), count == null ? '' : h('span', { class: 'count' }, count));
+  // As in Premiere: a click selects a bin, the arrow opens or closes it in the tree, and a double-click opens its contents.
+  const item = (label, kind, id, count, depth) => {
+    const nested = !!id && children(id).length > 0, bin = id && state.bins.find(b => b.id === id);
+    return h('div', { class: 'item d' + Math.min(depth, 4) + (!faceView && (!castBin || castBin.saved?.id===id) && state.binId === id ? ' on' : '') + (id && pickedBin === id ? ' picked' : ''),
+      role: 'button', tabindex: '0', 'data-bin': id, 'aria-expanded': nested ? String(openFolders.has(id)) : null,
+      onclick: e => { if (!id || opensOnTap(e)) openBin(id); else pickBin(id); },
+      ondblclick: e => { if (id && !opensOnTap(e)) openBin(id); },
+      onkeydown: e => {
+        const rows = [...document.querySelectorAll('.sidebar .item[data-bin]')], at = rows.indexOf(e.currentTarget);
+        if (e.key === 'Enter') openBin(id);
+        else if (nested && (e.key === 'ArrowRight' && !openFolders.has(id) || e.key === 'ArrowLeft' && openFolders.has(id))) twirlBin(id);
+        else if (e.key === 'ArrowDown') rows[at + 1]?.focus();
+        else if (e.key === 'ArrowUp') rows[at - 1]?.focus();
+        else return;
+        e.preventDefault();
+      },
+      oncontextmenu: e => { if (bin) sideItemMenu(e, bin); },
+      title: bin?.location ? label + ' — in ' + bin.location : label },
+      h('span', { class: 'twirl' + (nested ? '' : ' leaf'), 'aria-hidden': 'true',
+        onclick: nested ? e => { e.stopPropagation(); twirlBin(id); } : () => {}, ondblclick: nested ? e => e.stopPropagation() : () => {} }),
+      icon(kind), h('span', { class: 'name' }, label), count == null ? '' : h('span', { class: 'count' }, count));
+  };
   updateWorkspaceNavigation(faceView?'faces':castBin?'cast':'clips');
   if(!state.me.projectName){
     rows.push(h('h3', {}, 'Library'), item('All Clips', 'film', '', null, 0));
@@ -396,6 +461,7 @@ function clipPageParams(offset) {
   params.set('offset', String(offset));
   if (state.me.projectName) params.set('view','catalog');
   if (state.q) params.set('q', state.q);
+  if (browsingBin()) params.set('direct', '1');
   return params;
 }
 async function refreshVisibleClipAvailability() {
@@ -434,22 +500,26 @@ async function loadClips(offset = 0) {
   drawClips();
 }
 
+// Left out of the list while its pane is narrow.
+const minorColumns = new Set(['Review', 'Reel', 'Picture', 'Start']);
 function drawClips() {
   const main = document.getElementById('main');
   const page = state.page;
   const bin = state.bins.find(b => b.id === state.binId);
+  const inside = browsingBin() && !page.offset ? childBins(state.binId) : [];
+  const trail = state.binId ? [binTrail()] : [];
   if (faceView || castBin) return;
   document.getElementById('title').textContent = page.castName ? 'Cast · '+page.castName : state.q ? 'Search results' : bin ? bin.name : 'All Clips';
-  document.getElementById('subtitle').textContent = state.q && !page.castName ? (bin ? bin.name : 'All clips') : page.total === 1 ? '1 clip' : page.total + ' clips';
+  document.getElementById('subtitle').textContent = state.q && !page.castName ? (bin ? bin.name : 'All clips') : (inside.length ? plural(inside.length, 'folder', 'folders') + ' · ' : '') + plural(page.total, 'clip', 'clips');
   if (state.q && !page.items.length) {
-    main.replaceChildren(h('p', { class: 'catalog-note' }, page.castName ? 'No appearances match the current filters.' : 'No matching names, dialogue or tags.'));
+    main.replaceChildren(...trail, h('p', { class: 'catalog-note' }, page.castName ? 'No appearances match the current filters.' : 'No matching names, dialogue or tags.'));
     renderClipBatch();
     return;
   }
-  if (!page.items.length) {
+  if (!page.items.length && !inside.length) {
     const filtered = state.q || state.day || state.binId || Object.keys(reviewFilters).length;
-    main.replaceChildren(h('div', { class: 'empty' }, icon('film'), h('strong', {}, state.q ? 'No catalog text matches' : filtered ? 'No Results' : 'No Clips Yet'),
-      state.q ? '' : filtered ? 'No clips match the current filters.' : (state.me.projectName ? 'Clips appear here as the project scan catalogues files in the selected folder and its subfolders.' : 'Add media to the studio catalog to see it here.')));
+    main.replaceChildren(...trail, h('div', { class: 'empty' }, icon('film'), h('strong', {}, state.q ? 'No catalog text matches' : filtered ? 'No Results' : 'No Clips Yet'),
+      state.q ? '' : browsingBin() ? 'This bin is empty.' : filtered ? 'No clips match the current filters.' : (state.me.projectName ? 'Clips appear here as the project scan catalogues files in the selected folder and its subfolders.' : 'Add media to the studio catalog to see it here.')));
     renderClipBatch();
     return;
   }
@@ -467,12 +537,12 @@ function drawClips() {
       clipThumbnail(a,true),h('span',{class:'clip-name-info'},h('span',{class:'clip-filename'},a.fileName),clipAvailabilityGroup(a))),
     h('td',{},a.mediaKind),
     hasHits ? h('td', {}, hit ? searchHitLabel(a,hit) : '—') : null,
-    state.me.projectName ? h('td',{},reviewLabels(a.review).join(' · ') || '—') : null,
-    h('td', {}, a.reelName || '—'),
-    h('td', {}, a.mediaKind==='Audio'?'—':a.mediaKind==='Image'?pictureSize(a):pictureSize(a) + ' · ' + fps(a)), h('td', { class: 'num' }, a.isImage?'—':clock(a.durationSeconds)), h('td', { class: 'num' }, a.mediaKind==='Video'?a.startTimecode:'—'),
+    state.me.projectName ? h('td',{class:'minor'},reviewLabels(a.review).join(' · ') || '—') : null,
+    h('td', {class:'minor'}, a.reelName || '—'),
+    h('td', {class:'minor'}, a.mediaKind==='Audio'?'—':a.mediaKind==='Image'?pictureSize(a):pictureSize(a) + ' · ' + fps(a)), h('td', { class: 'num' }, a.isImage?'—':clock(a.durationSeconds)), h('td', { class: 'num minor' }, a.mediaKind==='Video'?a.startTimecode:'—'),
     showProxySize ? h('td', { class: 'num' }, a.proxy ? bytes(a.proxy.bytes) : '—') : null);
   });
-  main.replaceChildren(...(state.q ? [h('h3', { class: 'catalog-note' }, 'Catalog matches (' + page.total + ')')] : []), tiles ? clipTiles(page) : h('table', {}, h('thead', {}, h('tr', {}, head.map(t => h('th', {}, t)))), h('tbody', {}, rows)),
+  main.replaceChildren(...trail, ...(state.q ? [h('h3', { class: 'catalog-note' }, 'Catalog matches (' + page.total + ')')] : []), tiles ? clipTiles(page, binTiles(inside)) : h('table', {}, h('thead', {}, h('tr', {}, head.map(t => h('th', { class: minorColumns.has(t) ? 'minor' : '' }, t)))), h('tbody', {}, binRows(inside, head.length), rows)),
     page.total > page.items.length ? h('div', { class: 'more bin-pages' },
       h('button',{disabled:!page.offset,onclick:()=>changePage(Math.max(0,page.offset-500))},'Previous'),
       (page.offset+1)+'–'+(page.offset+page.items.length)+' of '+page.total,

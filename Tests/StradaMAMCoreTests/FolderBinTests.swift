@@ -39,6 +39,9 @@ import Testing
         #expect(try catalog.assetIDs(inBin: bins["/Volumes/SAM/BTU/Day 01/A001"]!.id) == [a.id, b.id])
         #expect(try catalog.assetIDs(inBin: bins["/Volumes/SAM/BTU/Day 01"]!.id) == [a.id, b.id])
         #expect(try catalog.assetIDs(inBin: root.id) == [a.id, b.id, c.id, d.id, top.id])
+        // Opened like a bin, it lists only the clips directly inside it.
+        #expect(try catalog.assetIDs(inBin: root.id, includingNested: false) == [top.id])
+        #expect(try catalog.assetIDs(inBin: bins["/Volumes/SAM/BTU/Day 01"]!.id, includingNested: false).isEmpty)
         #expect(try catalog.binCounts()[root.id] == 5)
         // The bin someone made is untouched.
         #expect(try catalog.assetIDs(inBin: handMade.id) == [a.id])

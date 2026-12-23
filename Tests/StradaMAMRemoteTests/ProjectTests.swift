@@ -35,7 +35,10 @@ import StradaMAMMedia
                                   query: query, headers: ["authorization":"Bearer " + token,"x-stradaxr":"1"]), peer: "qa")
         }
         let all = ["all":"1", "exclude":excluded.id, "mediaKind":"Video"]
-        #expect(generate(owner.token, all).status == 409)
+        // With the studio's proxy volume mounted, asking would create a real folder there.
+        if !FileManager.default.fileExists(atPath: "/Volumes/SAM_CACHE") {
+            #expect(generate(owner.token, all).status == 409)
+        }
         try registry.setPreviewRoot(previews, project: project.id)
         #expect(generate(viewer.token, all).status == 403)
         #expect(generate(owner.token, ["ids":newID()]).status == 404)

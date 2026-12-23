@@ -3,6 +3,7 @@ import Foundation
 import GRDB
 import Testing
 import StradaMAMCore
+import StradaMAMMedia
 @testable import StradaMAMRemote
 
 @Suite struct ProjectScanRecoveryTests {
@@ -36,6 +37,56 @@ import StradaMAMCore
         let clips = try catalog.allAssets()
         #expect(clips.count == 2 && clips.contains(where: { $0.id == prior.id }) && clips.contains(where: { $0.sourcePath == pending.path }))
         #expect(try await store.read { try Int.fetchOne($0,sql:"SELECT COUNT(*) FROM scanFile") } == 0)
+    }
+
+    @Test func newFootageIsScannedAloneAndItsProxyQueuedStraightAway() async throws {
+        let f = try ProjectSourceFolderTests.Fixture()
+        defer { f.cleanup() }
+        let folder = try f.folder("Camera"), proxies = try f.folder("Proxies out")
+        try f.registry.addFolder(folder, to: f.project.id)
+        try f.registry.setPreviewRoot(proxies, project: f.project.id)
+        let source = try #require(f.registry.sources(f.project.id).first { $0.path == folder.path })
+        func wait() async throws {
+            for _ in 0..<500 where try f.registry.isScanning(f.project.id) { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        let old = folder.appendingPathComponent("Old.braw"), arrived = folder.appendingPathComponent("New.braw")
+        let other = folder.appendingPathComponent("Other.braw")
+        try Data([0,1]).write(to: old)
+        try f.registry.startScan(project: f.project.id, sourceID: source.id)
+        try await wait()
+        let catalog = try f.registry.catalog(f.project.id)
+        #expect(try catalog.allAssets().map(\.fileName) == ["Old.braw"])
+        for file in [arrived, other] { try Data([0,1]).write(to: file) }
+        try f.registry.startScan(project: f.project.id, sourceID: source.id, newFiles: [arrived.path])
+        try await wait()
+        // The file that was not named waits for a full scan, and the clip already there is not read again.
+        #expect(try Set(catalog.allAssets().map(\.fileName)) == ["Old.braw", "New.braw"])
+        let after = try #require(f.registry.sources(f.project.id).first { $0.id == source.id })
+        #expect(after.status == "Complete" && after.discovered == 2 && after.listed == 2)
+        try f.registry.startScan(project: f.project.id, sourceID: source.id)
+        try await wait()
+        #expect(try catalog.allAssets().count == 3)
+
+        guard let tools = FFmpegTools.locate() else { return }
+        // A folder being removed holds the proxy queue, so nothing renders here.
+        let held = try f.folder("Held")
+        try f.registry.addFolder(held, to: f.project.id)
+        let store = try DatabaseQueue(path: f.registry.directory.appendingPathComponent("Projects.sqlite").path)
+        try await store.write { try $0.execute(sql: "UPDATE source SET status='Removing' WHERE path=?", arguments: [held.path]) }
+        let settled = folder.appendingPathComponent("Settled.mov"), copying = folder.appendingPathComponent("Copying.mov")
+        let ffmpeg = Process()
+        ffmpeg.executableURL = URL(fileURLWithPath: tools.ffmpeg)
+        ffmpeg.arguments = ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=24:duration=1", "-pix_fmt", "yuv420p", settled.path]
+        try ffmpeg.run()
+        ffmpeg.waitUntilExit()
+        try FileManager.default.copyItem(at: settled, to: copying)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: settled.path)
+        try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: copying.path)
+        try f.registry.startScan(project: f.project.id, sourceID: source.id, newFiles: [settled.path, copying.path])
+        try await wait()
+        #expect(try catalog.allAssets().count == 5)
+        let queued = try await store.read { try String.fetchAll($0, sql: "SELECT name FROM previewJob WHERE state='queued'") }
+        #expect(queued == ["Settled.mov"])
     }
 
     @Test func legacyInterruptedScanWaitsForItsMountAndCanBeRemoved() async throws {

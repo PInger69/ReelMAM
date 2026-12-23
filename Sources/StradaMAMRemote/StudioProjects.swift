@@ -188,7 +188,7 @@ final class StudioProjects: @unchecked Sendable {
             NSLog("S.A.M. could not build folder bins: %@", error.localizedDescription)
         }
         try resumeScans()
-        // Hourly: catalogue and proxy media copied into the projects' folders since the last look.
+        // Regularly: catalogue and proxy media copied into the projects' folders since the last look.
         NewFootageWatch.start(self)
         if automaticTranscription {
             Task.detached(priority: .utility) { [self] in
@@ -509,12 +509,21 @@ final class StudioProjects: @unchecked Sendable {
         return handle
     }
 
-    func startScan(project id: String, sourceID: String) throws {
+    /// Scans a whole source folder, or only `newFiles` when the folder was scanned before and these have arrived since.
+    func startScan(project id: String, sourceID: String, newFiles: [String]? = nil) throws {
         let lease = try scanLease()
         try db.write { db in
             guard var source = try ProjectSource.fetchOne(db, key: sourceID), source.projectID == id else { throw ProjectError.missing }
             guard source.status != "Removing" else { throw ProjectError.busy }
-            if source.status != Self.waitingForSource && source.status != "Scanning" {
+            let idle = source.status != Self.waitingForSource && source.status != "Scanning"
+            if idle, let newFiles, source.scanPhase == nil, let known = source.discovered {
+                source.scanPhase = "metadata"
+                source.discovered = known + newFiles.count
+                try db.execute(sql: "DELETE FROM scanFile WHERE sourceID=?", arguments: [sourceID])
+                for path in newFiles {
+                    try db.execute(sql: "INSERT OR IGNORE INTO scanFile(sourceID,path) VALUES(?,?)", arguments: [sourceID, path])
+                }
+            } else if idle {
                 source = ProjectSource(id: source.id, projectID: id, path: source.path)
                 source.scanPhase = "discovery"
                 try db.execute(sql: "DELETE FROM scanFile WHERE sourceID=?", arguments: [sourceID])
@@ -690,7 +699,14 @@ final class StudioProjects: @unchecked Sendable {
                             guard canonical.path.hasPrefix(prefix),
                                   info.isRegularFile == true, info.isSymbolicLink != true else { throw ProjectError.invalid }
                             let asset = try await metadata(canonical, info: info)
+                            let isNew = try await target.db.read { db in
+                                try Asset.filter(Column("sourcePath") == asset.sourcePath).isEmpty(db)
+                            }
                             let local = try record(asset, in: target)
+                            if isNew, let modified = info.contentModificationDate,
+                               Date().timeIntervalSince(modified) >= NewFootageWatch.settleTime {
+                                queueProxy(local, projectID: source.projectID)
+                            }
                             if local.mediaKind != .audio, try !target.hasPoster(for: local) { poster = (asset.id, local.id) }
                             source.listed += 1
                             if source.firstClip == nil { source.firstClip = elapsed() }
@@ -759,6 +775,19 @@ final class StudioProjects: @unchecked Sendable {
             } catch {
                 NSLog("S.A.M. could not queue dialogue after a project scan: %@", error.localizedDescription)
             }
+        }
+    }
+
+    /// Starts a new clip's proxy as soon as it is catalogued. Anything missed here is picked up by the footage watch,
+    /// which also creates the proxy folder of a project that has none yet.
+    private func queueProxy(_ clip: Asset, projectID: String) {
+        guard clip.mediaKind == .video else { return }
+        do {
+            guard let root = try project(projectID).managedPreviewRoot else { return }
+            _ = try previews.enqueue(project: projectID, assetID: nil, root: root, registry: self,
+                                     projectVideos: [clip], automatic: true)
+        } catch {
+            NSLog("S.A.M. could not queue a proxy for a new clip: %@", error.localizedDescription)
         }
     }
 

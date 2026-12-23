@@ -466,7 +466,7 @@ async function projectSettings() {
       (jobs.recovered?' · '+jobs.recovered+' recovered from complete copies':'')+' · '+jobs.failed+' need attention'+(jobs.detail?' · '+jobs.detail:'');
     previewFailures.replaceChildren(...(jobs.failures || []).map(f=>h('p',{class:'dim'},f.name+' · '+f.detail)));
     const footage=s.newFootage || {today:[],yesterday:[]};
-    footageStatus.textContent=footage.watching ? 'Watching '+footage.watching+' every hour · '+footage.today.length+' new today · '+footage.yesterday.length+' new yesterday'+(footage.checked?' · last checked '+new Date(footage.checked).toLocaleString():' · first check runs a few minutes after S.A.M. opens') : 'Add source folders from one project folder on a shared volume to watch for new footage.';
+    footageStatus.textContent=footage.watching ? 'Watching '+footage.watching+' every 15 minutes · '+footage.today.length+' new today · '+footage.yesterday.length+' new yesterday'+(footage.checked?' · last checked '+new Date(footage.checked).toLocaleString():' · first check runs a few minutes after S.A.M. opens') : 'Add source folders from one project folder on a shared volume to watch for new footage.';
     footageList.replaceChildren(...footage.today.map(f=>h('p',{class:'dim'},'Today · '+f.path)),...footage.yesterday.map(f=>h('p',{class:'dim'},'Yesterday · '+f.path)));
     const dialogue=s.transcription;
     if(dialogue) {

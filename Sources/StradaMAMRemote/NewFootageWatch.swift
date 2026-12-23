@@ -18,12 +18,12 @@ struct NewFootageReport: Encodable {
     var yesterday: [NewFootageEntry] = []
 }
 
-/// Looks every hour for media that was copied into a project's folders since the last look, catalogues it and
+/// Looks every quarter of an hour for media that was copied into a project's folders since the last look, catalogues it and
 /// queues its proxies. Shared storage does not report file events reliably, so the watch compares what is on
 /// disk with the catalogue. A file is left alone until it has been unchanged for a while, so a copy in progress
 /// is never catalogued half-written. Nothing on the source volume is written, moved or removed.
 final class NewFootageWatch: @unchecked Sendable {
-    static let interval: TimeInterval = 3600
+    static let interval: TimeInterval = 15 * 60
     static let firstCheck: TimeInterval = 300
     static let settleTime: TimeInterval = 15 * 60
     static let memory: TimeInterval = 90 * 86400
@@ -159,19 +159,22 @@ final class NewFootageWatch: @unchecked Sendable {
             return
         }
         // Catalogue the new files: scan the source folder that covers them, or add their folder to the project.
-        var scan = Set<String>()
+        var scan: [String: [String]] = [:]
         var add = Set<String>()
         for entry in fresh {
             let folder = (entry.path as NSString).deletingLastPathComponent
-            if let source = sources.first(where: { folder == $0.path || folder.hasPrefix($0.path + "/") }) { scan.insert(source.id) }
+            if let source = sources.first(where: { folder == $0.path || folder.hasPrefix($0.path + "/") }) { scan[source.id, default: []].append(entry.path) }
             else { add.insert(folder) }
         }
         let outermost = add.filter { folder in !add.contains { $0 != folder && folder.hasPrefix($0 + "/") } }
         if !outermost.isEmpty {
             _ = try registry.addFolders(outermost.sorted().map { URL(fileURLWithPath: $0) }, to: project.id)
-            for source in try registry.sources(project.id) where outermost.contains(source.path) { scan.insert(source.id) }
+            for source in try registry.sources(project.id) where outermost.contains(source.path) { scan[source.id] = [] }
         }
-        for id in scan.sorted() { try registry.startScan(project: project.id, sourceID: id) }
+        // Only the new files are read; a folder that was just added is scanned whole.
+        for (id, files) in scan.sorted(by: { $0.key < $1.key }) {
+            try registry.startScan(project: project.id, sourceID: id, newFiles: files.isEmpty ? nil : files)
+        }
         // Remembered only once their scan has started, so a busy host tries again on the next pass.
         state.seen[project.id, default: []].append(contentsOf: fresh)
         state.awaitingProxies.insert(project.id)

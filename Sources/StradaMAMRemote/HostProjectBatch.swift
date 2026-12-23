@@ -4,7 +4,7 @@ import Darwin
 import Foundation
 import StradaMAMCore
 
-private struct HostProjectBatch: Decodable {
+struct HostProjectBatch: Decodable {
     let projectID: String
     let projectName: String
     let sourcePaths: [String]
@@ -14,6 +14,10 @@ private struct HostProjectBatch: Decodable {
     let recoveredClips: [RecoveredClipProof]?
     let conformMedia: [ManagedConformMedia]?
     let faceScan: Bool?
+    let clockCorrections: [Clock]?
+
+    /// A measured correction for one clip; the name guards against a mistaken identifier.
+    struct Clock: Decodable { let assetID, fileName: String; let seconds: Double }
 
     struct Progress: Encodable, Equatable {
         var stage = "validating"
@@ -24,6 +28,7 @@ private struct HostProjectBatch: Decodable {
         var scanned = 0
         var queued: Int?
         var recovered: Int?
+        var corrected: Int?
         var error: String?
     }
 
@@ -97,6 +102,20 @@ private struct HostProjectBatch: Decodable {
               digest.finalize().map({ String(format: "%02x", $0) }).joined() == expected else {
             throw ManagedConformError.unavailable
         }
+    }
+
+    func correctClocks(_ clocks: [Clock], in registry: StudioProjects) throws -> Int {
+        _ = try expectedProject(in: registry)
+        let catalog = try registry.catalog(projectID)
+        for clock in clocks {
+            guard let clip = try catalog.asset(id: clock.assetID), clip.fileName == clock.fileName, MasterAudio.usesClock(clip),
+                  clock.seconds.isFinite, clock.seconds != 0, abs(clock.seconds) < 86_400 else {
+                throw Invalid("A clip in the timecode correction list does not match S.A.M.: \(clock.fileName)")
+            }
+        }
+        for clock in clocks { try catalog.setClockCorrection(assetID: clock.assetID, seconds: clock.seconds, by: "S.A.M.") }
+        registry.backupManagedProject(projectID)
+        return clocks.count
     }
 
     private func recordRepairs(in registry: StudioProjects, paths: [String], output: URL) throws -> Int {
@@ -262,7 +281,15 @@ extension RemoteHub {
         }
         do {
             let plan = try JSONDecoder().decode(HostProjectBatch.self, from: data)
-            if plan.faceScan == true {
+            if let clocks = plan.clockCorrections {
+                guard !clocks.isEmpty, plan.sourcePaths.isEmpty, plan.rescanPaths == nil, plan.retryAssetIDs == nil,
+                      plan.recoveredClips == nil, plan.conformMedia == nil, plan.faceScan == nil else {
+                    throw HostProjectBatch.Invalid("Use a separate batch plan for timecode corrections.")
+                }
+                progress.corrected = try plan.correctClocks(clocks, in: projects)
+                progress.stage = "corrected"
+                try report(progress)
+            } else if plan.faceScan == true {
                 guard plan.sourcePaths.isEmpty, plan.rescanPaths == nil, plan.retryAssetIDs == nil,
                       plan.recoveredClips == nil, plan.conformMedia == nil else {
                     throw HostProjectBatch.Invalid("Use a separate batch plan for the face scan.")

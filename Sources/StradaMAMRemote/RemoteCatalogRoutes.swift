@@ -141,7 +141,10 @@ extension RemoteAPI {
                                       transcription: try transcriptionStatus(for: asset, hasTranscript: !transcript.isEmpty),
                                       masterAudio: summary.proxy == nil ? nil : try masterAudio(for: asset).map {
                                           RemoteMasterAudio(id: $0.audio.id, fileName: $0.audio.fileName, startsAt: max(0, $0.offset), covered: $0.covered)
-                                      }))
+                                      },
+                                      clockCorrection: try catalog.clockCorrection(forAsset: id).map {
+                                          RemoteClockCorrection(startTimecode: $0.startTimecode(of: asset).description, setBy: $0.setBy, seconds: $0.seconds)
+                                      }, usesClock: MasterAudio.usesClock(asset)))
     }
 
     private static let readyProxy = "status = 'ready' AND mismatch IS NULL"

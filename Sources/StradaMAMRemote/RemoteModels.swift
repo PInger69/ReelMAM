@@ -84,6 +84,15 @@ public struct RemoteAssetDetail: Codable, Sendable {
     public var transcription: RemoteTranscriptionStatus? = nil
     /// Separately recorded sound for this clip, the one to play first.
     public var masterAudio: [RemoteMasterAudio]? = nil
+    public var clockCorrection: RemoteClockCorrection? = nil
+    /// True when the clip is matched to other recordings by time of day.
+    public var usesClock: Bool? = nil
+}
+
+/// The start a clip would carry had its camera been synced. Its recorded timecode is unchanged.
+public struct RemoteClockCorrection: Codable, Sendable {
+    public let startTimecode, setBy: String
+    public let seconds: Double
 }
 
 public struct RemoteMasterAudio: Codable, Sendable {

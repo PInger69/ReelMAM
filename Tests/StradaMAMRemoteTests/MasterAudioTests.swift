@@ -48,6 +48,27 @@ import Testing
         #expect(MasterAudio.difference(23 * 3600 + 3000, 300) == -900)
         #expect(MasterAudio.difference(300, 23 * 3600 + 3000) == 900)
         #expect(MasterAudio.difference(36_010, 36_000) == 10)
+        #expect(MasterAudio.difference(100_000, 0) == 13_600)
+    }
+
+    @Test func aCorrectionListIsAppliedWholeOrNotAtAll() throws {
+        let fixture = try HostAccountTests.Fixture()
+        defer { fixture.cleanup() }
+        let project = try fixture.projects.create(name: "Clocks", customer: ""), catalog = try fixture.projects.catalog(project.id)
+        let clips = try ["a", "b"].map {
+            try catalog.save(Asset(sourcePath: "/V/12-07-2026/CAM B/\($0).braw", frameRate: FrameRate(24, 1), durationFrames: 720, startTimecodeFrames: 86_399 * 24))
+        }
+        func apply(_ names: [String]) throws -> Int {
+            let list = zip(clips, names).map { ["assetID": $0.id, "fileName": $1, "seconds": 97.72] as [String: Any] }
+            let plan: [String: Any] = ["projectID": project.id, "projectName": "Clocks", "sourcePaths": [String](), "proxyRoot": "", "clockCorrections": list]
+            let batch = try JSONDecoder().decode(HostProjectBatch.self, from: JSONSerialization.data(withJSONObject: plan))
+            return try batch.correctClocks(batch.clockCorrections ?? [], in: fixture.projects)
+        }
+        #expect(throws: (any Error).self) { try apply(["a.braw", "other.braw"]) }
+        #expect(try catalog.clockCorrection(forAsset: clips[0].id) == nil)
+        #expect(try apply(["a.braw", "b.braw"]) == 2)
+        // Past midnight the corrected start wraps to the next day.
+        #expect(try catalog.clockCorrection(forAsset: clips[1].id)?.startTimecode(of: clips[1]).description == "00:01:36:17")
     }
 
     @Test(.enabled(if: FFmpegTools.locate() != nil))
@@ -143,6 +164,39 @@ import Testing
             #expect(abs(Double(match.index) / 8000 - 0.5) < 0.015, "off by \(Double(match.index) / 8000 - 0.5)")
         }
         #expect(get(d, "/playback", review).status == 404)
+
+        // A camera whose clock was eleven hours out finds its recording once its start is corrected.
+        let copied = proxies.appendingPathComponent("wrong.mov").path
+        try FileManager.default.copyItem(atPath: camera, toPath: copied)
+        let wrong = try save("CAM A", "wrong.braw", start: (36_005 - 39_600 + 86_400) * 24, proxy: copied)
+        #expect(try MasterAudio.matches(for: wrong, in: catalog).isEmpty)
+        func correct(_ start: String) -> Int {
+            api.handle(HTTPRequest(method: "POST", path: "/v1/p/\(project.id)/assets/\(wrong.id)/clock", query: ["start": start],
+                                   headers: ["x-stradaxr": "1", "authorization": "Bearer " + token]), peer: "test").status
+        }
+        for bad in ["25:00:00:00", "10:00:05", "10:00:05:24", "ten"] { #expect(correct(bad) == 400) }
+        #expect(correct("10:00:05:00") == 200)
+        let found = try #require(try MasterAudio.matches(for: wrong, in: catalog).first)
+        #expect(abs(found.offset + 5) < 0.001 && found.covered == 1)
+        let first = try #require(try MasterAudio.track(found, clip: wrong, proxyPath: copied, catalog: catalog, roots: roots)).revision
+        #expect(try catalog.asset(id: wrong.id)?.startTimecodeFrames == wrong.startTimecodeFrames)
+        guard case let .data(shown) = get(wrong).body else { Issue.record("no detail"); return }
+        let correction = try #require((try JSONSerialization.jsonObject(with: shown) as? [String: Any])?["clockCorrection"] as? [String: Any])
+        #expect(correction["startTimecode"] as? String == "10:00:05:00")
+        // Saving the same start keeps it; correcting another camera that day remakes the mix too.
+        let before = try catalog.clockCorrection(forAsset: wrong.id)
+        #expect(correct("10:00:05:00") == 200)
+        #expect(try catalog.clockCorrection(forAsset: wrong.id) == before)
+        try catalog.setClockCorrection(assetID: c.id, seconds: 0.5, by: "Test")
+        #expect(try MasterAudio.track(found, clip: wrong, proxyPath: copied, catalog: catalog, roots: roots, forMaking: false)?.revision != first)
+        try catalog.setClockCorrection(assetID: c.id, seconds: nil, by: "Test")
+        #expect(!MasterAudio.usesClock(d) && !MasterAudio.usesClock(ntsc))
+        // A finer correction makes a new mix; removing it unlinks the recording again.
+        try catalog.setClockCorrection(assetID: wrong.id, seconds: -46_800.03, by: "Test")
+        let finer = try #require(try MasterAudio.matches(for: wrong, in: catalog).first)
+        #expect(try MasterAudio.track(finer, clip: wrong, proxyPath: copied, catalog: catalog, roots: roots)?.revision != first)
+        #expect(correct("") == 200)
+        #expect(try MasterAudio.matches(for: wrong, in: catalog).isEmpty)
         guard case let .data(body) = get(c).body else { Issue.record("no detail"); return }
         let detail = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
         #expect((detail["masterAudio"] as? [[String: Any]])?.first?["fileName"] as? String == "BTU_00001.wav")

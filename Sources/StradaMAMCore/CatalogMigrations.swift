@@ -342,6 +342,15 @@ extension Catalog {
         migrator.registerMigration("v24-picture-tags") { db in
             try Self.installPictureTags(db)
         }
+        migrator.registerMigration("v25-clock-correction") { db in
+            // Seconds to add to a clip's own timecode, for a camera that was not synced with the others.
+            try db.execute(sql: """
+                CREATE TABLE clockCorrection(
+                    assetID TEXT PRIMARY KEY NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+                    seconds DOUBLE NOT NULL, setBy TEXT NOT NULL, setAt DATETIME NOT NULL
+                );
+                """)
+        }
         return migrator
     }
 }

@@ -101,7 +101,7 @@ extension RemoteAPI {
         let catalogOnly = resource == ["me"] || resource == ["info"] || resource == ["bins"]
             || (resource == ["assets"] && request.query["view"] == "catalog")
             || (resource.count == 3 && resource.first == "assets" &&
-                ["poster", "review", "transcription", "captions.vtt", "captions.srt"].contains(resource.last ?? ""))
+                ["poster", "review", "clock", "transcription", "captions.vtt", "captions.srt"].contains(resource.last ?? ""))
         let projectRoots = mediaRoots(for: project)
         let roots = catalogOnly ? [] : projectRoots
         let catalog = try projects.catalog(id)

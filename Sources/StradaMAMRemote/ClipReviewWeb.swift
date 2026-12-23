@@ -372,6 +372,29 @@ function reviewTagForm(id,video,asset) {
     finally {save.disabled=false}
   }},input,save,result);
 }
+// For a camera whose clock was wrong. Only S.A.M. uses the correction; the file and exports keep their own timecode.
+function clockForm(a,correction) {
+  const input=h('input',{type:'text',maxlength:12,placeholder:a.startTimecode,'aria-label':'Corrected start timecode',value:correction?.startTimecode || ''});
+  input.defaultValue=input.value;
+  const result=h('span',{role:'status'}), save=h('button',{type:'submit'},'Save');
+  const clear=correction ? h('button',{type:'button',onclick:()=>send('')},'Remove') : null;
+  async function send(start) {
+    save.disabled=true; if(clear)clear.disabled=true;
+    result.textContent='Saving…';
+    try {
+      await json('/v1/assets/'+encodeURIComponent(a.id)+'/clock?'+queryString({start}),{method:'POST'});
+      const latest=await json('/v1/assets/'+encodeURIComponent(a.id));
+      if(result.isConnected)await openClip(a.id,null,null,{refreshedDetail:latest});
+    } catch(err) {
+      if(err instanceof AuthError)return signedOut();
+      result.textContent=err.message;
+    } finally {save.disabled=false; if(clear)clear.disabled=false;}
+  }
+  return h('form',{class:'row moment-tag',onsubmit:e=>{
+    e.preventDefault();
+    if(!save.disabled && input.value.trim())send(input.value.trim());
+  }},input,save,clear,result);
+}
 // Playing a moment redraws the inspector, so which moment comes next is kept here.
 const foundNext=new Map();
 function foundInPicture(a,tags,play) {

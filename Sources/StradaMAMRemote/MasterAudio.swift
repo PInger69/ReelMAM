@@ -1,5 +1,6 @@
 #if os(macOS)
 import Accelerate
+import CryptoKit
 import Darwin
 import Foundation
 import GRDB
@@ -25,7 +26,7 @@ enum MasterAudio {
         let clip: Reference
         /// Other takes under the same recording. Their sound times it when this camera recorded none.
         let siblings: [Reference]
-        /// Changes whenever the recording does, so an old mix is never reused.
+        /// Changes whenever the recording or a clock correction that day does, so an old mix is never reused.
         let revision: String
     }
 
@@ -45,9 +46,9 @@ enum MasterAudio {
     }
 
     /// Timecode as seconds of the day, the way a recorder stamps it.
-    static func clockSeconds(_ asset: Asset) -> Double {
-        asset.dropFrame ? Double(asset.startTimecodeFrames) / asset.frameRate.fps
-            : Double(asset.startTimecodeFrames) / Double(max(asset.frameRate.nominal, 1))
+    /// A camera that was not synced with the others carries a correction.
+    static func clockSeconds(_ asset: Asset, corrected by: Double = 0) -> Double {
+        Double(asset.startTimecodeFrames) / ClockCorrection.framesPerSecond(asset) + by
     }
 
     /// Timecode at 23.976 or 29.97 without dropped numbers falls behind the clock, by 3.6 seconds an hour. Recorders
@@ -56,21 +57,28 @@ enum MasterAudio {
         clip.dropFrame || abs(clip.frameRate.fps - Double(clip.frameRate.nominal)) < 0.0001
     }
 
+    /// Only these takes are matched by time of day, so only they gain from a clock correction.
+    static func usesClock(_ clip: Asset) -> Bool {
+        clip.mediaKind == .video && keepsClockTime(clip) && dayFolder(ofCameraClip: clip.sourcePath) != nil
+    }
+
     /// The shorter way round the clock from one time of day to another, for days that run past midnight.
     static func difference(_ later: Double, _ earlier: Double) -> Double {
-        (later - earlier).truncatingRemainder(dividingBy: 86_400) + (later - earlier > 43_200 ? -86_400 : later - earlier < -43_200 ? 86_400 : 0)
+        (later - earlier).remainder(dividingBy: 86_400)
     }
 
     /// The recordings that overlap a clip, the one covering most of it first.
     static func matches(for clip: Asset, in catalog: Catalog) throws -> [Match] {
-        guard clip.mediaKind == .video, clip.startTimecodeFrames > 0, clip.durationSeconds > 0, keepsClockTime(clip),
+        guard clip.mediaKind == .video, clip.durationSeconds > 0, keepsClockTime(clip),
               let day = dayFolder(ofCameraClip: clip.sourcePath) else { return [] }
+        let correction = try catalog.clockCorrection(forAsset: clip.id)
+        guard clip.startTimecodeFrames > 0 || correction != nil else { return [] }
         let folder = day + "AUDIO/"
         let recordings = try catalog.db.read { db in
             try Asset.fetchAll(db, sql: "SELECT * FROM asset WHERE mediaKind='Audio' AND upper(substr(sourcePath,1,?))=upper(?)",
                                arguments: [folder.unicodeScalars.count, folder])
         }
-        let start = clockSeconds(clip), length = clip.durationSeconds
+        let start = clockSeconds(clip, corrected: correction?.seconds ?? 0), length = clip.durationSeconds
         return recordings.compactMap { audio -> Match? in
             guard let clock = startClock(of: audio) else { return nil }
             let offset = difference(clock, start)
@@ -88,19 +96,20 @@ enum MasterAudio {
         guard let file = open(match.audio) else { return nil }
         var info = stat()
         guard fstat(file.fileDescriptor, &info) == 0, let day = dayFolder(ofCameraClip: clip.sourcePath) else { return nil }
-        let audioClock = clockSeconds(clip) + match.offset
+        let corrections = try catalog.clockCorrections(under: day)
+        let audioClock = clockSeconds(clip, corrected: corrections[clip.id] ?? 0) + match.offset
         // Only making a mix needs the other cameras; every request for a part of one passes here too.
         let others = !forMaking ? [] : try catalog.db.read { db in
             try Asset.fetchAll(db, sql: """
                 SELECT * FROM asset WHERE mediaKind='Video' AND substr(sourcePath,1,?)=? AND id<>? AND audioChannels>0
-                    AND startTimecodeFrames>0 ORDER BY sourcePath
+                    AND (startTimecodeFrames>0 OR id IN (SELECT assetID FROM clockCorrection)) ORDER BY sourcePath
                 """, arguments: [day.unicodeScalars.count, day, clip.id])
         }
         // The other cameras come first: a camera that recorded no sound rarely did so for one take only.
         let camera = cameraFolder(clip.sourcePath, day)
         let siblings = try (others.filter { cameraFolder($0.sourcePath, day) != camera } + others.filter { cameraFolder($0.sourcePath, day) == camera }).compactMap { other -> Track.Reference? in
             guard dayFolder(ofCameraClip: other.sourcePath) == day, keepsClockTime(other) else { return nil }
-            let offset = difference(audioClock, clockSeconds(other))
+            let offset = difference(audioClock, clockSeconds(other, corrected: corrections[other.id] ?? 0))
             guard min(other.durationSeconds, offset + match.audio.durationSeconds) - max(0, offset) >= 10,
                   let proxy = try catalog.proxies(forAsset: other.id).sorted(by: RemoteAPI.preferredProxy)
                     .lazy.compactMap({ RemoteAPI.servable($0, in: catalog, roots: roots) }).first else { return nil }
@@ -109,7 +118,14 @@ enum MasterAudio {
         return Track(path: match.audio.sourcePath, duration: match.audio.durationSeconds,
                      clip: .init(path: proxyPath, offset: match.offset, duration: clip.durationSeconds), siblings: siblings,
                      revision: [match.audio.id, String(info.st_size), String(info.st_mtimespec.tv_sec), String(info.st_mtimespec.tv_nsec)]
-                        .joined(separator: "-"))
+                        .joined(separator: "-") + clockRevision(corrections))
+    }
+
+    /// The whole day counts: a camera that recorded no sound is timed from the others.
+    private static func clockRevision(_ corrections: [String: Double]) -> String {
+        guard !corrections.isEmpty else { return "" }
+        let list = corrections.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "|")
+        return "-clock" + SHA256.hash(data: Data(list.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
     private static func cameraFolder(_ path: String, _ day: String) -> String {

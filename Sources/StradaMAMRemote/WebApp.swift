@@ -745,7 +745,7 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
       return current() && !playerReturn && !usedPlayer && video.paused && !video.seeking &&
         video.currentTime === 0 && !video.played.length &&
         (!box.contains(focus) || focus.classList.contains('compact-back')) &&
-        !box.querySelector('.moment-tag input')?.value.trim();
+        ![...box.querySelectorAll('.moment-tag input')].some(i => i.value.trim() !== i.defaultValue);
     };
     upgradeIdleInspector = async latest => {
       if (checkingProxy || !idle()) return;
@@ -908,6 +908,10 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
     group('Information', h('dl', {}, dt('Media type',a.mediaKind), dt('Reel', a.reelName || '—'), dt('Start timecode', a.mediaKind==='Video'?a.startTimecode + (a.dropFrame ? ' DF' : ''):'—'), dt('Audio', a.audioChannels + ' channels'),
       d.sourceOnline===false && d.lastKnownSourcePath ? dt('Last known source path',d.lastKnownSourcePath) : null,
       dt('Source size', bytes(a.originalBytes)), a.proxy && a.proxy.megabitsPerSecond ? dt('Proxy', a.proxy.megabitsPerSecond.toFixed(1) + ' Mbps') : '')),
+    d.usesClock && (tagForm || d.clockCorrection) ? group('Corrected start timecode',
+      h('p',{class:'dim'},d.clockCorrection ? (tagForm?'':d.clockCorrection.startTimecode+'. ')+'Set by '+d.clockCorrection.setBy+' to match the other cameras. Exports keep '+a.startTimecode+'.' :
+        'If this camera was not in sync, enter the start time it should have had. Exports keep the recorded timecode.'),
+      tagForm ? clockForm(a,d.clockCorrection) : null) : null,
     a.mediaKind==='Video' && d.canManageCast && d.faceStatus ? group('Face scan',h('p',{class:'dim'},d.faceStatus)) : null,
     castBox,
     a.notes ? group('Notes', h('p', {}, a.notes)) : null,

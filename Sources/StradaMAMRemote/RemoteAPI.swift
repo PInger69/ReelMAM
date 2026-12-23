@@ -91,7 +91,7 @@ public final class RemoteAPI: @unchecked Sendable {
         let resource = components.starts(with: ["v1", "p"]) ? Array(components.dropFirst(3)) : Array(components.dropFirst())
         let projectCastWrite = studioCast != nil && components.starts(with: ["v1","p"]) &&
             [["cast","scan-project"], ["cast","review-match"], ["cast","label-appearance"], ["cast","prepare-identities"], ["cast","scan"], ["cast","name"], ["cast-bins","speaker"]].contains(resource)
-        let projectReview = projects != nil && resource.count == 3 && resource.first == "assets" && ["review","playback","tags"].contains(resource.last ?? "")
+        let projectReview = projects != nil && resource.count == 3 && resource.first == "assets" && ["review","playback","tags","clock"].contains(resource.last ?? "")
         let panelPairing = components.starts(with: ["v1", "p"]) && resource == ["resolve-panel"]
         let accountWrite = components.starts(with: ["v1","auth"]) || components.starts(with: ["v1","account"])
         let isWrite = request.method == "POST" && (request.path.hasPrefix("/v1/ingest/") || accountWrite || writes.contains(request.path) || management || projectReview || projectCastWrite || projectBin || panelPairing || (projects != nil && request.path == "/v1/cast-bins/save"))
@@ -313,12 +313,32 @@ public final class RemoteAPI: @unchecked Sendable {
             return json(try visual.search(query, proxyRoots: proxyRoots, allowed: allowed))
         case ["search"]:
             return try search(request)
-        case let p where p.count == 3 && p[0] == "assets" && ["review","tags"].contains(p[2]):
+        case let p where p.count == 3 && p[0] == "assets" && ["review","tags","clock"].contains(p[2]):
             guard request.method == "POST" else { return .error(405, "use POST") }
             guard activeProject != nil, activeRole == .editor || (projectOwner != nil && grant.projectID == nil) else {
                 return .error(403, "project editor access required")
             }
             guard let reviewer = grant.initials ?? (projectOwner != nil ? grant.name : nil) else { return .error(428, "set initials first") }
+            if p[2] == "clock" {
+                guard let asset = try catalog.asset(id: p[1]), asset.mediaKind == .video else { return .error(404, "Clip unavailable") }
+                guard MasterAudio.usesClock(asset) else { return .error(400, "Only CAM A, CAM B and CAM C clips that keep clock time can be corrected.") }
+                let text = (request.query["start"] ?? "").trimmingCharacters(in: .whitespaces)
+                var seconds: Double?
+                if !text.isEmpty {
+                    let typed = text.replacingOccurrences(of: ";", with: ":")
+                    let separated = asset.dropFrame ? typed.split(separator: ":").prefix(3).joined(separator: ":") + ";" + (typed.split(separator: ":").last ?? "") : typed
+                    guard typed.split(separator: ":").count == 4, (Int(typed.prefix { $0 != ":" }) ?? 24) < 24,
+                          let start = Timecode(separated, rate: asset.frameRate),
+                          start.description.split(whereSeparator: { ":;".contains($0) }).map({ Int($0) }) == typed.split(separator: ":").map({ Int($0) }) else {
+                        return .error(400, "Enter the start as hours, minutes, seconds and frames, such as 13:21:54:00.")
+                    }
+                    // Saving what is already shown must not round a correction measured finer than a frame.
+                    if try catalog.clockCorrection(forAsset: asset.id)?.startTimecode(of: asset) == start { return json(["corrected": true]) }
+                    seconds = Double(start.frames - asset.startTimecodeFrames) / ClockCorrection.framesPerSecond(asset)
+                }
+                guard try catalog.setClockCorrection(assetID: asset.id, seconds: seconds, by: reviewer) != nil else { return .error(404, "Clip unavailable") }
+                return json(["corrected": seconds.map { $0 != 0 } ?? false])
+            }
             if p[2] == "tags", let found = request.query["reject"] {
                 guard let kind = TagKind(rawValue: request.query["kind"] ?? "") else { return .error(400, "Choose a tag to remove") }
                 do { try catalog.rejectPictureTag(assetID: p[1], kind: kind, label: found, by: reviewer); return json(["removed": found]) }

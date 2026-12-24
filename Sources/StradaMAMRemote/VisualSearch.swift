@@ -44,6 +44,8 @@ public final class VisualSearchService: @unchecked Sendable {
     private let worker: Worker
     private let model = ComfyEmbeddingClient.model
     private static let sampleSeconds = 2.0
+    /// A finished clip's file is checked for changes again after this long.
+    static let recheckSeconds: TimeInterval = 3_600
     private static let proxyOrder = "CASE preset WHEN 'remoteHEVC' THEN 0 ELSE 1 END, createdAt DESC, id"
 
     public typealias ProxyCheck = @Sendable (ProxyRecord, Asset) throws -> Void
@@ -54,6 +56,8 @@ public final class VisualSearchService: @unchecked Sendable {
         let querySlots = DispatchSemaphore(value: 2)
         let indexSlot = DispatchSemaphore(value: 1)
         let verify: ProxyCheck?
+        private let lock = NSLock()
+        private var settled: [String: Date] = [:]
 
         init(endpoint: ComfyWorkerEndpoint, verify: ProxyCheck?) {
             encoder = ComfyEmbeddingClient(endpoint: endpoint)
@@ -61,6 +65,16 @@ public final class VisualSearchService: @unchecked Sendable {
         }
 
         deinit { encoder.close() }
+
+        /// Checking a finished proxy reads shared storage. Every pass is short, so a pass that rechecked
+        /// all finished clips would spend its time on them instead of on new ones.
+        func isSettled(_ proxy: ProxyRecord, now: Date) -> Bool {
+            lock.withLock { settled[Self.key(proxy)].map { now.timeIntervalSince($0) < VisualSearchService.recheckSeconds } ?? false }
+        }
+        func settle(_ proxy: ProxyRecord, now: Date) { lock.withLock { settled[Self.key(proxy)] = now } }
+        private static func key(_ proxy: ProxyRecord) -> String {
+            [proxy.id, String(proxy.createdAt.timeIntervalSince1970.bitPattern), proxy.path].joined(separator: "|")
+        }
     }
 
     public convenience init(catalog: Catalog, verify: ProxyCheck? = nil, endpoint: ComfyWorkerEndpoint = .local) {
@@ -99,24 +113,32 @@ public final class VisualSearchService: @unchecked Sendable {
         }
     }
 
-    func indexPass(proxyRoots: [String], maxBatches: Int) throws -> IndexProgress {
+    func indexPass(proxyRoots: [String], maxBatches: Int, now: Date = Date()) throws -> IndexProgress {
         guard worker.indexSlot.wait(timeout: .now()) == .success else { return IndexProgress(moreWork: true) }
         defer { worker.indexSlot.signal() }
         try HostQuiesce.begin(); defer { HostQuiesce.end() }
         let roots = proxyRoots.map(RemoteAPI.canonical)
-        let proxies = try catalog.db.read { db in
-            try ProxyRecord.filter(sql: "status = 'ready' AND mismatch IS NULL")
-                .order(sql: Self.proxyOrder).fetchAll(db)
+        let (proxies, complete) = try catalog.db.read { db in
+            (try ProxyRecord.filter(sql: "status = 'ready' AND mismatch IS NULL")
+                .order(sql: Self.proxyOrder).fetchAll(db),
+             try Set(String.fetchAll(db, sql: "SELECT proxyID FROM visualGeneration WHERE complete = 1 AND model = ?",
+                                     arguments: [model])))
         }
         var visited = Set<String>()
         var progress = IndexProgress()
         var remaining = maxBatches
         for proxy in proxies where !visited.contains(proxy.assetID) {
             try Task.checkCancellation(); try HostQuiesce.check()
+            if complete.contains(proxy.id), worker.isSettled(proxy, now: now) {
+                visited.insert(proxy.assetID)
+                progress.indexed += 1
+                continue
+            }
             guard let item = try IndexedProxy.resolve(proxy, in: catalog, roots: roots) else { continue }
             visited.insert(proxy.assetID)
             do {
                 if try index(item, roots: roots, remaining: &remaining) {
+                    worker.settle(proxy, now: now)
                     progress.indexed += 1
                 } else {
                     progress.moreWork = true

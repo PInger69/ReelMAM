@@ -89,6 +89,32 @@ import StradaMAMMedia
         #expect(try service.indexPass(proxyRoots: []).contains("Waiting"))
     }
 
+    @Test func finishedClipsAreNotReadAgainOnEveryPass() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(newID())
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let catalog = try Catalog.inMemory()
+        let service = VisualSearchService(catalog: catalog)
+        let file = directory.appendingPathComponent("done.mov")
+        try Data("fixture".utf8).write(to: file)
+        _ = try addIndexedClip("done.mov", to: catalog, proxyURL: file, frames: [(0, vector(1, 0))], thumbnail: Data("t".utf8))
+        let start = Date()
+        func indexed(after seconds: TimeInterval) throws -> Int {
+            // The host makes a new service for each project on each pass.
+            try service.inCatalog(catalog).indexPass(proxyRoots: [directory.path], maxBatches: 8,
+                                                     now: start.addingTimeInterval(seconds)).indexed
+        }
+        #expect(try indexed(after: 0) == 1)
+        // With the file gone, only a pass that reads storage can notice.
+        try FileManager.default.removeItem(at: file)
+        #expect(try indexed(after: 60) == 1)
+        #expect(try indexed(after: VisualSearchService.recheckSeconds + 1) == 0)
+        // An index that was reset is never skipped.
+        try Data("fixture".utf8).write(to: file)
+        try catalog.db.write { try $0.execute(sql: "UPDATE visualGeneration SET complete = 0") }
+        #expect(try indexed(after: 60) == 0)
+    }
+
     @Test func visualIndexAndSearchUseTheAuthorizedProjectCatalog() throws {
         enum Verification: Error { case sampleFixture }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(newID())

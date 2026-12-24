@@ -71,6 +71,89 @@ import Testing
         #expect(try catalog.clockCorrection(forAsset: clips[1].id)?.startTimecode(of: clips[1]).description == "00:01:36:17")
     }
 
+    @Test func aSilentCameraShowsAndFindsTheWordsOfItsMasterAudio() throws {
+        let fixture = try HostAccountTests.Fixture()
+        defer { fixture.cleanup() }
+        let user = try fixture.user("owner@example.test"), token = try fixture.token(user)
+        let project = try fixture.projects.create(name: "Words", customer: ""), catalog = try fixture.projects.catalog(project.id)
+        try fixture.users.assignOwner(userID: user.id, projectID: project.id)
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("words-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let day = root.appendingPathComponent("12-02-2026"), path = day.appendingPathComponent("AUDIO/BTU_00001.wav").path
+        try FileManager.default.createDirectory(at: day.appendingPathComponent("AUDIO"), withIntermediateDirectories: true)
+        // A Broadcast Wave header stamped 10:00:00 is all that matching reads.
+        func little(_ value: UInt64, _ bytes: Int) -> Data { Data((0..<bytes).map { UInt8(value >> (8 * UInt64($0)) & 255) }) }
+        var wave = Data("RIFF".utf8) + little(0, 4) + Data("WAVEfmt ".utf8) + little(16, 4)
+        wave += little(1, 2) + little(1, 2) + little(48_000, 4) + little(144_000, 4) + little(3, 2) + little(24, 2)
+        wave += Data("bext".utf8) + little(602, 4) + Data(count: 338) + little(36_000 * 48_000, 8) + Data(count: 256)
+        try wave.write(to: URL(fileURLWithPath: path))
+
+        var sound = Asset(sourcePath: path, fileSize: Int64(wave.count), frameRate: FrameRate(24, 1), durationFrames: 2400, audioChannels: 1)
+        sound.detectedMediaKind = .audio
+        sound = try catalog.save(sound)
+        func clip(_ name: String, start: Int) throws -> Asset {
+            try catalog.save(Asset(sourcePath: day.appendingPathComponent(name).path, frameRate: FrameRate(24, 1),
+                                   durationFrames: 720, startTimecodeFrames: start * 24, audioChannels: 2))
+        }
+        // Camera A starts 20 seconds into the recording, camera C ten seconds before it.
+        let a = try clip("CAM A/a.braw", start: 36_020), c = try clip("CAM C/c.braw", start: 35_990)
+        let b = try clip("CAM B/b.braw", start: 36_020), d = try clip("CAM D/d.braw", start: 36_020)
+        func line(_ asset: Asset, _ from: Double, _ to: Double, _ text: String) -> TranscriptSegment {
+            TranscriptSegment(assetID: asset.id, startSeconds: from, endSeconds: to, text: text)
+        }
+        try catalog.replaceTranscript(assetID: sound.id, with: [
+            line(sound, 5, 7, "early lantern"), line(sound, 18, 21, "over the edge"), line(sound, 30, 33, "harbour lights"), line(sound, 80, 82, "much later")])
+        try catalog.replaceTranscript(assetID: b.id, with: [line(b, 1, 2, "its own words")])
+
+        let api = RemoteAPI(catalog: catalog, grants: fixture.grants, proxyRoots: [], delivery: .off, audit: fixture.api.audit)
+        api.projects = fixture.projects
+        api.accountService = fixture.api.accountService
+        func get(_ resource: String, _ query: [String: String] = [:]) throws -> Data {
+            let reply = api.handle(HTTPRequest(method: "GET", path: "/v1/p/\(project.id)/" + resource, query: query,
+                                               headers: ["x-stradaxr": "1", "authorization": "Bearer " + token]), peer: "test")
+            guard case let .data(data) = reply.body else { return Data() }
+            return data
+        }
+        struct Words: Decodable {
+            struct Line: Decodable { let id, assetID, text: String; let startSeconds, endSeconds: Double }
+            struct Status: Decodable { let state: String; let detail: String? }
+            let transcript: [Line], transcription: Status?
+        }
+        func words(_ asset: Asset) throws -> Words { try JSONDecoder().decode(Words.self, from: get("assets/" + asset.id)) }
+        // Nothing is borrowed from a folder the project does not include.
+        #expect(try words(a).transcript.isEmpty)
+        _ = try fixture.projects.addFolders([day], to: project.id)
+
+        let first = try words(a)
+        #expect(first.transcript.map(\.text) == ["over the edge", "harbour lights"])
+        #expect(first.transcript.map(\.startSeconds) == [0, 10] && first.transcript.map(\.endSeconds) == [1, 13])
+        #expect(first.transcript.allSatisfy { $0.assetID == sound.id })
+        #expect(first.transcription?.state == "completed" && first.transcription?.detail == "From master audio BTU_00001.wav.")
+        #expect(try words(c).transcript.map(\.startSeconds) == [15, 28])
+        #expect(try words(b).transcript.map(\.text) == ["its own words"])
+        #expect(try words(d).transcript.isEmpty)
+        #expect(String(decoding: try get("assets/\(a.id)/captions.vtt"), as: UTF8.self).contains("00:00:10.000 --> 00:00:13.000\nharbour lights"))
+
+        struct Page: Decodable {
+            struct Item: Decodable { let id: String }
+            struct Match: Decodable { let timeSeconds: Double? }
+            let items: [Item], matches: [String: Match]?
+        }
+        func find(_ text: String) throws -> Page { try JSONDecoder().decode(Page.self, from: get("assets", ["q": text])) }
+        let harbour = try find("harbour")
+        #expect(Set(harbour.items.map(\.id)) == [sound.id, a.id])
+        #expect(harbour.matches?[a.id]?.timeSeconds == 10 && harbour.matches?[sound.id]?.timeSeconds == 30)
+        #expect(Set(try find("lantern").items.map(\.id)) == [sound.id, c.id])
+        #expect(try find("later").items.map(\.id) == [sound.id])
+        // A corrected clock moves the words with it, and transcribed camera sound takes their place.
+        try catalog.setClockCorrection(assetID: a.id, seconds: -5, by: "Test")
+        #expect(try words(a).transcript.last?.startSeconds == 15)
+        #expect(try find("harbour").matches?[a.id]?.timeSeconds == 15)
+        try catalog.replaceTranscript(assetID: a.id, with: [line(a, 3, 4, "camera sound")])
+        #expect(try words(a).transcript.map(\.text) == ["camera sound"])
+        #expect(try find("harbour").items.map(\.id) == [sound.id])
+    }
+
     @Test(.enabled(if: FFmpegTools.locate() != nil))
     func masterAudioPlaysInSyncUnderCamerasThatRecordedNothing() async throws {
         let fixture = try HostAccountTests.Fixture()

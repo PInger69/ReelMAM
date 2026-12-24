@@ -45,6 +45,13 @@ enum MasterAudio {
         return parts[..<camera].joined(separator: "/") + "/"
     }
 
+    /// The shoot-day folder, with its closing slash, of a recording in that day's `AUDIO` folder.
+    static func dayFolder(ofRecording path: String) -> String? {
+        let parts = path.components(separatedBy: "/")
+        guard let audio = parts.dropLast().lastIndex(where: { $0.uppercased() == "AUDIO" }), audio > 1 else { return nil }
+        return parts[..<audio].joined(separator: "/") + "/"
+    }
+
     /// Timecode as seconds of the day, the way a recorder stamps it.
     /// A camera that was not synced with the others carries a correction.
     static func clockSeconds(_ asset: Asset, corrected by: Double = 0) -> Double {
@@ -69,18 +76,25 @@ enum MasterAudio {
 
     /// The recordings that overlap a clip, the one covering most of it first.
     static func matches(for clip: Asset, in catalog: Catalog) throws -> [Match] {
-        guard clip.mediaKind == .video, clip.durationSeconds > 0, keepsClockTime(clip),
-              let day = dayFolder(ofCameraClip: clip.sourcePath) else { return [] }
-        let correction = try catalog.clockCorrection(forAsset: clip.id)
+        guard usesClock(clip), clip.durationSeconds > 0, let day = dayFolder(ofCameraClip: clip.sourcePath) else { return [] }
+        let correction = try catalog.clockCorrection(forAsset: clip.id)?.seconds
         guard clip.startTimecodeFrames > 0 || correction != nil else { return [] }
+        return matches(for: clip, correction: correction, among: try recordings(ofDay: day, in: catalog))
+    }
+
+    /// A day's recordings whose start is known, each with its time of day.
+    static func recordings(ofDay day: String, in catalog: Catalog) throws -> [(audio: Asset, clock: Double)] {
         let folder = day + "AUDIO/"
-        let recordings = try catalog.db.read { db in
+        return try catalog.db.read { db in
             try Asset.fetchAll(db, sql: "SELECT * FROM asset WHERE mediaKind='Audio' AND upper(substr(sourcePath,1,?))=upper(?)",
                                arguments: [folder.unicodeScalars.count, folder])
-        }
-        let start = clockSeconds(clip, corrected: correction?.seconds ?? 0), length = clip.durationSeconds
-        return recordings.compactMap { audio -> Match? in
-            guard let clock = startClock(of: audio) else { return nil }
+        }.compactMap { audio in startClock(of: audio).map { (audio, $0) } }
+    }
+
+    static func matches(for clip: Asset, correction: Double?, among recordings: [(audio: Asset, clock: Double)]) -> [Match] {
+        guard usesClock(clip), clip.durationSeconds > 0, clip.startTimecodeFrames > 0 || correction != nil else { return [] }
+        let start = clockSeconds(clip, corrected: correction ?? 0), length = clip.durationSeconds
+        return recordings.compactMap { audio, clock -> Match? in
             let offset = difference(clock, start)
             let covered = min(length, offset + audio.durationSeconds) - max(0, offset)
             guard covered >= min(10, length / 2) else { return nil }

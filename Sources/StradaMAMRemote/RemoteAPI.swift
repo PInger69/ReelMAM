@@ -368,7 +368,7 @@ public final class RemoteAPI: @unchecked Sendable {
         case let p where p.count == 3 && p[0] == "assets" && p[2] == "audio-peaks":
             guard request.method == "GET" else { return .error(405, "use GET", extra: [("Allow", "GET")]) }
             return try audioPeaks(id: p[1], request: request, grant: grant)
-        case let p where p.count == 3 && p[0] == "assets" && ["transcription", "captions.vtt", "captions.srt"].contains(p[2]):
+        case let p where p.count == 3 && p[0] == "assets" && ["transcription", "captions.vtt", "captions.srt", "transcript.pdf", "transcript.docx"].contains(p[2]):
             return try transcriptionRoute(id: p[1], resource: p[2], request: request)
         case let p where p.count == 3 && p[0] == "assets" && p[2] == "playback":
             return try browserPlayback(id: p[1], request: request, grant: grant)

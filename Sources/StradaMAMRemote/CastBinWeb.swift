@@ -171,10 +171,11 @@ function drawCastResults(view) {
     h('button',{disabled:page.offset+page.items.length>=page.total,onclick:()=>navigate(page.offset+48)},'Next'));
   results.replaceChildren(rows,pages);
 }
-function dialogueLine(s, asset, query, studio, castNames) {
+// Lines under a clip say how to show their time and where a click goes; elsewhere a click opens the clip there.
+function dialogueLine(s, asset, query, studio, castNames, at={label:clock,open:seconds=>openClip(asset,seconds)}) {
   const speakerName=castNames.get(s.speakerPersonID) || s.speaker;
-  const line=h('div',{class:'dialogue-line'},h('button',{class:'line-text',onclick:()=>openClip(asset,s.startSeconds)},
-    clock(s.startSeconds)+'  ', speakerName?speakerName+' · ':'',highlight(s.text,query)));
+  const line=h('div',{class:'dialogue-line'},h('button',{class:'line-text',onclick:()=>at.open(s.startSeconds)},
+    at.label(s.startSeconds)+'  ', speakerName?speakerName+' · ':'',highlight(s.text,query)));
   if(studio) {
     const edit=h('button',{onclick:async()=>{
       edit.disabled=true;
@@ -186,16 +187,16 @@ function dialogueLine(s, asset, query, studio, castNames) {
         const confirm=h('button',{onclick:async()=>{
           confirm.disabled=true;
           try {
-            await json('/v1/cast-bins/speaker?'+queryString({asset,segment:s.id,previous:s.speakerPersonID || '',previousLabel:s.speaker || '',person:choice.value}),{method:'POST'});
+            await json('/v1/cast-bins/speaker?'+queryString({asset:s.assetID || asset,segment:s.id,previous:s.speakerPersonID || '',previousLabel:s.speaker || '',person:choice.value}),{method:'POST'});
             if(!line.isConnected)return;
             s.speakerPersonID=choice.value || null; s.speaker=null;
             for(const p of options.people)castNames.set(p.id,p.name);
-            line.replaceWith(dialogueLine(s,asset,query,studio,castNames));
+            line.replaceWith(dialogueLine(s,asset,query,studio,castNames,at));
             if(castBin)refreshCastBin();
           } catch(e){if(e instanceof AuthError)return signedOut(); msg.textContent=e.message;confirm.disabled=false;}
         }},'Save speaker');
         const msg=h('small',{role:'status'});
-        edit.replaceWith(choice,confirm,h('button',{onclick:()=>line.replaceWith(dialogueLine(s,asset,query,studio,castNames))},'Cancel'),msg);
+        edit.replaceWith(choice,confirm,h('button',{onclick:()=>line.replaceWith(dialogueLine(s,asset,query,studio,castNames,at))},'Cancel'),msg);
       } catch(e){if(e instanceof AuthError)return signedOut();edit.disabled=false;edit.textContent='Retry speaker label';}
     }},'Label speaker');
     line.append(edit);

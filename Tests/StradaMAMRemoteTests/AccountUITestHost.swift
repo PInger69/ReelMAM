@@ -58,12 +58,16 @@ import StradaMAMCore
                 try projectCatalog.syncFolderBins(root:"/offline/Sound")
             }
             for folder in masters {
-                struct Clip: Decodable { let source, proxy: String; let start, frames: Int }
+                struct Clip: Decodable { let source, proxy: String; let start, frames: Int; var words: [Line]? }
+                struct Line: Decodable { let from, to: Double; let text: String }
                 let media = URL(fileURLWithPath:folder + "/Media")
                 for clip in try JSONDecoder().decode([Clip].self, from:Data(contentsOf:URL(fileURLWithPath:folder + "/clips.json"))) {
                     let size = try FileManager.default.attributesOfItem(atPath:clip.source.hasSuffix(".wav") ? clip.source : folder)[.size] as? Int64
                     let saved = try projectCatalog.save(Asset(sourcePath:clip.source, fileSize:size ?? 0, width:clip.source.hasSuffix(".wav") ? 0 : 1920,
                         height:clip.source.hasSuffix(".wav") ? 0 : 1080, frameRate:.fps24, durationFrames:clip.frames, startTimecodeFrames:clip.start, audioChannels:2))
+                    if let words = clip.words {
+                        try projectCatalog.replaceTranscript(assetID:saved.id, with:words.map { TranscriptSegment(assetID:saved.id,startSeconds:$0.from,endSeconds:$0.to,text:$0.text) })
+                    }
                     if !clip.proxy.isEmpty { try projectCatalog.save(ProxyRecord(assetID:saved.id,path:clip.proxy,preset:.remoteHEVC,status:.ready)) }
                 }
                 _ = try registry.addFolders([media], to:project.id)

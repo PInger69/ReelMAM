@@ -691,6 +691,7 @@ async function projectSettings() {
       .window>.inspector,.window.clip-selected>.content,.window.clip-selected>.workspace-sidebar {display:none}
       .window.clip-selected>.inspector {display:block;flex:1;border:0;min-height:0;overflow-y:auto;padding-bottom:env(safe-area-inset-bottom)}
       .window .inspector.full-player {display:flex}
+      .inspector {--viewer-top:44px}
       .compact-back {position:sticky;top:0;z-index:2;justify-content:flex-start;width:100%;padding:0 16px;background:var(--window);color:var(--accent);border-radius:0;box-shadow:0 1px var(--separator)}
       .full-player .compact-back,.keyboard-hint {display:none}
       body :is(button,input,select,textarea) {font-size:max(16px,1rem)}

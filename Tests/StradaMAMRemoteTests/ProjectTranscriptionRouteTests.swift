@@ -1,10 +1,55 @@
 #if os(macOS)
+import AppKit
 import Foundation
+import PDFKit
 import StradaMAMCore
 import Testing
 @testable import StradaMAMRemote
 
 @Suite struct ProjectTranscriptionRouteTests {
+    @Test func transcriptPagesRunLinesTogetherAndKeepSourceTimecode() throws {
+        let fixture = try HostAccountTests.Fixture()
+        defer { fixture.cleanup() }
+        let owner = try fixture.user("producer@pages.test"), token = try fixture.token(owner)
+        let project = try fixture.projects.create(name: "Pages", customer: ""), catalog = try fixture.projects.catalog(project.id)
+        try fixture.users.assignOwner(userID: owner.id, projectID: project.id)
+        let asset = try catalog.save(Asset(sourcePath: "/offline/Interview.mov", width: 320, height: 180, frameRate: .fps24, durationFrames: 24 * 7200,
+                                           startTimecodeFrames: 24 * 3600, audioChannels: 2))
+        let path = "/v1/p/\(project.id)/assets/\(asset.id)/transcript."
+        #expect(fixture.request(path + "pdf", token: token).status == 404)
+        func line(_ from: Double, _ to: Double, _ text: String, _ speaker: String? = nil) -> TranscriptSegment {
+            TranscriptSegment(assetID: asset.id, startSeconds: from, endSeconds: to, text: text, speaker: speaker)
+        }
+        let start = [line(0, 2, "The harbour"), line(2.5, 4, "was quiet."), line(9, 10, "Then a bell."), line(10, 12, "Who rang it?", "Ana")]
+        let paragraphs = TranscriptDocument.paragraphs(start)
+        #expect(paragraphs == [.init(start: 0, speaker: nil, text: "The harbour was quiet."), .init(start: 9, speaker: nil, text: "Then a bell."),
+                               .init(start: 10, speaker: "Ana", text: "Who rang it?")])
+        // Unbroken talk still becomes paragraphs of a readable length.
+        let talk = (0..<900).map { line(20 + Double($0) * 4, 24 + Double($0) * 4, "Sentence number \($0) of a long interview.") }
+        #expect(TranscriptDocument.paragraphs(talk).allSatisfy { $0.text.count < 300 && $0.text.hasSuffix(".") })
+        try catalog.replaceTranscript(assetID: asset.id, with: start + talk)
+
+        func data(_ kind: String) throws -> Data {
+            let reply = fixture.request(path + kind, token: token)
+            #expect(reply.status == 200)
+            #expect(reply.header("Content-Disposition") == "attachment; filename=\"Interview Transcript.\(kind)\"")
+            guard case let .data(data) = reply.body else { return Data() }
+            return data
+        }
+        let pdf = try #require(PDFDocument(data: data("pdf")))
+        #expect(pdf.pageCount > 5)
+        // Words read back from a page break wherever its lines do.
+        func words(_ page: Int) throws -> String {
+            try #require(pdf.page(at: page)?.string).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        let first = try words(0), last = try words(pdf.pageCount - 1)
+        for part in ["Interview.mov", "01:00:09:00", "Ana: Who rang it?"] { #expect(first.contains(part), "\(first.prefix(500))") }
+        #expect(last.contains("Sentence number 899 of a long") && last.contains("Page \(pdf.pageCount) of \(pdf.pageCount)"))
+        let word = try NSAttributedString(data: data("docx"), options: [.documentType: NSAttributedString.DocumentType.officeOpenXML], documentAttributes: nil).string
+        #expect(word.contains("The harbour was quiet.") && word.contains("Sentence number 899 of a long interview."))
+        #expect(fixture.request(path + "pdf").status == 401)
+    }
+
     @Test func projectCaptionsExposeTimedTextAndSearchHitsOnlyToMembers() throws {
         let fixture = try HostAccountTests.Fixture()
         defer { fixture.cleanup() }

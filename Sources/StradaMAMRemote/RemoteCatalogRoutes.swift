@@ -83,8 +83,8 @@ extension RemoteAPI {
 
     func search(_ request: HTTPRequest) throws -> HTTPResponse {
         let limit = min(Int(request.query["limit"] ?? "") ?? 100, 500)
-        let hits = try catalog.search(request.query["q"] ?? "", limit: max(limit, 1))
-        return json(hits.map { RemoteSearchHit(assetID: $0.assetID, kind: $0.kind.rawValue,
+        let hits = try searchDialogue(request.query["q"] ?? "", limit: max(limit, 1)).hits
+        return json(hits.prefix(max(limit, 1)).map { RemoteSearchHit(assetID: $0.assetID, kind: $0.kind.rawValue,
                                                timeSeconds: $0.timeSeconds, snippet: $0.snippet) })
     }
 
@@ -123,10 +123,10 @@ extension RemoteAPI {
             ? try catalog.proxies(forAsset: id).contains { $0.status == .ready && $0.mismatch == nil } : false
         let daily = summary.proxy == nil && canPreviewOriginal ? try matchedDaily(for: id) : nil
         let sourceOnline = activeProject.map { _ in FileManager.default.isReadableFile(atPath: asset.sourcePath) }
-        let transcript = try transcriptSegments(for: id)
+        let dialogue = try dialogue(for: asset)
         return json(RemoteAssetDetail(asset: summary,
                                       markers: try catalog.markers(forAsset: id),
-                                      transcript: transcript,
+                                      transcript: dialogue.lines,
                                       tags: try catalog.tags(forAsset: id),
                                       binIDs: try catalog.binIDs(containing: id).sorted(),
                                       cast: summary.proxy == nil ? [] : try castSightings(assetID: id, studio: studioCast != nil),
@@ -138,7 +138,7 @@ extension RemoteAPI {
                                       originalPlaybackType: summary.proxy == nil && canPreviewOriginal ? Self.browserVideoType(asset) : nil,
                                       canPrepareBrowserPlayback: projects != nil && asset.mediaKind == .video &&
                                         (summary.proxy != nil || (canPreviewOriginal && (daily != nil || !FormatIdentity.isResolveRenderedRAW(formatName: asset.formatName)))),
-                                      transcription: try transcriptionStatus(for: asset, hasTranscript: !transcript.isEmpty),
+                                      transcription: try transcriptionStatus(for: asset, dialogue: dialogue),
                                       masterAudio: summary.proxy == nil ? nil : try masterAudio(for: asset).map {
                                           RemoteMasterAudio(id: $0.audio.id, fileName: $0.audio.fileName, startsAt: max(0, $0.offset), covered: $0.covered)
                                       },
@@ -191,7 +191,7 @@ extension RemoteAPI {
         } : [:]
         if let q = query["q"], !q.isEmpty {
             var seen = Set<String>()
-            chosen = try (hits ?? catalog.search(q, limit: 5000)).map { recoveredIDs[$0.assetID] ?? $0.assetID }
+            chosen = try (hits ?? searchDialogue(q, limit: 5000).hits).map { recoveredIDs[$0.assetID] ?? $0.assetID }
                 .filter { seen.insert($0).inserted }
         }
         if let bin = query["bin"] {
@@ -226,7 +226,7 @@ extension RemoteAPI {
     func listAssets(_ request: HTTPRequest) throws -> HTTPResponse {
         let offset = max(Int(request.query["offset"] ?? "") ?? 0, 0)
         let limit = min(max(Int(request.query["limit"] ?? "") ?? 200, 1), maxPage)
-        let search = try request.query["q"].flatMap { $0.isEmpty ? nil : try catalog.searchResults($0, limit: 5000) }
+        let search = try request.query["q"].flatMap { $0.isEmpty ? nil : try searchDialogue($0, limit: 5000) }
         let hits = search?.hits
         let (total, assets) = try matchingAssets(request.query, offset: offset, limit: limit, hits: hits)
         let visible = Set(assets.map(\.id))

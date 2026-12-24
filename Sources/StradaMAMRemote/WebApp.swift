@@ -789,7 +789,7 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
       }
     }
   }, 'Find Similar') : null;
-  let cued = false, finished = false;
+  let cued = false, finished = false, waitingSeek = null;
   const stop = () => {
     if (!current() || !preview || finished) return;
     finished = true; video.pause();
@@ -832,10 +832,18 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
   };
   video.addEventListener('timeupdate', update); video.addEventListener('seeked', update);
   const query = state.q.toLowerCase();
+  // Moves the open clip without starting or stopping it. A short match opens in full there; a clip still loading goes there once it can.
+  const seekTo = seconds => {
+    if (!current() || !playable) return;
+    if (preview) { void openClip(id, seconds, null, {fromScrub:true}); return; }
+    if (!cued) { waitingSeek = seconds; return; }
+    usedPlayer = true; finished = false;
+    video.currentTime = Math.max(0, Math.min(end - frame, seconds));
+  };
 
   const names = new Map((d.cast || []).filter(p=>p.name).map(p=>[p.personID,p.name]));
   const dialogue = state.me.projectName && !window.samSample
-    ? projectClipDialogue(a,d,video,playable,current,s=>dialogueLine(s,id,query,!!d.canManageCast,names)) : null;
+    ? projectClipDialogue(a,d,video,playable,current,(s,words,at)=>dialogueLine(s,id,words,!!d.canManageCast,names,at),seekTo) : null;
   const transcript = dialogue ? [] : d.transcript.map(s=>dialogueLine(s,id,query,!!d.canManageCast,names));
   const markers = d.markers.map(m => h('div', { class: 'seg', onclick: () => openClip(id, m.inFrame * frame) },
     h('span', { class: 't' }, timecode(a.startTimecodeFrames + m.inFrame, a.frameRateNum, a.frameRateDen, a.dropFrame)), h('span', {}, [m.name, m.note].filter(Boolean).join(' — '))));
@@ -905,6 +913,7 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
     state.me.projectName ? reviewInspector(a) : null,
     (tagRows.length || tagForm) ? group('Tags',tagForm,...tagRows) : null,
     foundGroup,
+    dialogue?.section,
     group('Information', h('dl', {}, dt('Media type',a.mediaKind), dt('Reel', a.reelName || '—'), dt('Start timecode', a.mediaKind==='Video'?a.startTimecode + (a.dropFrame ? ' DF' : ''):'—'), dt('Audio', a.audioChannels + ' channels'),
       d.sourceOnline===false && d.lastKnownSourcePath ? dt('Last known source path',d.lastKnownSourcePath) : null,
       dt('Source size', bytes(a.originalBytes)), a.proxy && a.proxy.megabitsPerSecond ? dt('Proxy', a.proxy.megabitsPerSecond.toFixed(1) + ' Mbps') : '')),
@@ -916,10 +925,11 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
     castBox,
     a.notes ? group('Notes', h('p', {}, a.notes)) : null,
     markers.length ? group('Markers', markers) : null,
-    dialogue?.section ?? (transcript.length ? group('Dialogue', transcript) : null)].filter(Boolean));
+    transcript.length ? group('Dialogue', transcript) : null].filter(Boolean));
 
   if(enteringDetail || restoreCompactBack)compactBack.focus({preventScroll:true});
   if(refreshedDetail)box.scrollTop = previousScroll;
+  else dialogue?.shown();
   const cast = (d.cast || []).filter(p => p.name);
   castBox.hidden = !cast.length;
   castBox.replaceChildren(h('h3', {}, 'Cast'), ...cast.map(p => h('div', {class:'cast-entry'}, p.name,
@@ -978,6 +988,8 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
             if (!res.ok) throw new Error((await res.json().catch(()=>({}))).error || 'Could not prepare browser playback.');
             usingReview = true; preparing = false;
             playbackLabel.textContent = {proxy:'Compact review · 720p'+(wanted!==cameraPath?' · master audio':masters.length?' · camera sound':''),daily:'Daily · browser preview',original:'Source · browser preview'}[input];
+            // The compact review copy carries the proxy's own audio, so the meter keeps reading the proxy.
+            // Asking for the review copy's levels looked for a standard copy that was never made.
             meterInput?.(wanted!==cameraPath?'master:'+playing.id:'review-'+input);
             const playbackURL=input==='proxy'?await cachedPlayback(wanted,true):scopedURL(wanted);
             if(!live()){if(playbackURL.startsWith('blob:'))URL.revokeObjectURL(playbackURL);return;}
@@ -1031,6 +1043,7 @@ async function openClip(id, moment = null, rangeEnd = null, options = {}) {
         if (a.mediaKind==='Video' && !video.videoWidth && !usingReview && d.canPrepareBrowserPlayback) { void prepareReview(); return; }
         if (Math.abs(video.currentTime - target) > Math.max(frame, 0.04)) return;
         cued = true; play.disabled = false; status.textContent=''; update();
+        if (waitingSeek != null) { const seconds = waitingSeek; waitingSeek = null; seekTo(seconds); }
         if (resumePlay) tryPlay();
       }
       video.addEventListener('loadedmetadata', () => { if (!current() || preparing) return;

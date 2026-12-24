@@ -1,5 +1,5 @@
-import StadaMAMCore
-import StadaMAMRemote
+import StradaMAMCore
+import StradaMAMRemote
 import SwiftUI
 
 /// Where the owner lets editors on other computers see the catalogue and pull proxies: who may
@@ -18,7 +18,7 @@ struct RemoteSharingView: View {
                     Toggle("Share proxies with editors", isOn: Binding(get: { remote.wantsSharingOrOn }, set: { remote.setSharing($0) }))
                         .disabled(remote.unavailableReason != nil || (!remote.isSharing && remote.publicHost.trimmingCharacters(in: .whitespaces).isEmpty && remote.transport != .tunnel))
                     statusLine
-                    Text("Editors see the catalogue and play or download proxies, nothing else. Camera originals never leave this Mac, and every proxy they get has the StradaXR mark on it.")
+                    Text("Invited editors can preview and download verified HEVC proxies. The pilot serves them without a watermark. Camera originals stay in the studio.")
                         .font(.callout).foregroundStyle(.secondary)
                     Picker("Editors reach this Mac", selection: $remote.transport) {
                         ForEach(RemoteTransport.allCases, id: \.self) { transport in
@@ -60,6 +60,20 @@ struct RemoteSharingView: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
 
+                Section("S.A.M. visual search") {
+                    Text(remote.visualStatus)
+                    TextField("Private ComfyUI address", text: $remote.workerAddress)
+                        .disabled(remote.testingWorker)
+                    HStack {
+                        Button("Test & Apply") { Task { await remote.applyWorker() } }
+                            .disabled(remote.testingWorker || remote.unavailableReason != nil)
+                        Text("Active: " + remote.activeWorker.url.absoluteString)
+                            .font(.caption).textSelection(.enabled)
+                    }
+                    if let message = remote.workerMessage { Text(message).font(.callout) }
+                    Text("The worker receives search text and sampled proxy frames. The catalog and search index stay on the S.A.M. host.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 Section("Editors") {
                     if remote.editors.isEmpty {
                         Text("No editors yet. Invite one to get a link they open in the app to connect.")

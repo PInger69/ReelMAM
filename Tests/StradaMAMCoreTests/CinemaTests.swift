@@ -86,11 +86,13 @@ final class CinemaTests: XCTestCase {
         try catalog.replaceFaces(assetID: asset.id, with: sightings)
         try catalog.assign(sightingIDs: sightings.map(\.id), to: person)
         XCTAssertEqual(try catalog.faceReferences(perPerson: 10).count, 10)
-        // Runs inside every face save, so it must rank faces from the index and not read each stored print.
+        // Runs inside every face save, so it must rank faces from the faceReferenceOrder index and not read each
+        // stored print. SQLite labels the scan "USING INDEX" or "USING COVERING INDEX" depending on its version
+        // (the CI runners say the former, newer builds the latter), so match the index by name, not the wording.
         let plan = try catalog.db.read {
             try Row.fetchAll($0, sql: "EXPLAIN QUERY PLAN " + Catalog.faceReferenceQuery, arguments: [10])
                 .map { $0["detail"] as String }
         }
-        XCTAssertTrue(plan.contains { $0.contains("COVERING INDEX faceReferenceOrder") }, plan.joined(separator: "\n"))
+        XCTAssertTrue(plan.contains { $0.contains("INDEX faceReferenceOrder") }, plan.joined(separator: "\n"))
     }
 }

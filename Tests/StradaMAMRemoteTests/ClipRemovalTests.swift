@@ -48,6 +48,24 @@ import StradaMAMCore
         #expect(left == ["SAM-Project-A0", "SAM-Project-A1", "SAM-Project-A2", "SAM-Project-B0", "Other-A"])
     }
 
+    @Test func aQuitMidBackupLeavesNoLocalCopyForGood() throws {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent(newID())
+        defer { try? fm.removeItem(at: folder) }
+        // A process that has ended owns the first copy; this running one owns the second.
+        let ended = Process()
+        ended.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try ended.run(); ended.waitUntilExit()
+        let abandoned = "sam-project-backup-\(ended.processIdentifier)-A"
+        let active = "sam-project-backup-\(ProcessInfo.processInfo.processIdentifier)-B"
+        let unrelated = ["sam-project-backup-notes", "sam-original-1", newID()]
+        for name in [abandoned, active] + unrelated {
+            try fm.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        StudioProjects.clearBackupLeftovers(in: folder)
+        #expect(Set(try fm.contentsOfDirectory(atPath: folder.path)) == Set([active] + unrelated))
+    }
+
     @Test func ownerRoutesRemoveLockRevealAndExport() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(newID()).resolvingSymlinksInPath()
         defer { try? FileManager.default.removeItem(at: root) }

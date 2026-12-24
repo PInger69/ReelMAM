@@ -15,6 +15,15 @@ import Testing
         #expect(ResolvePreviewEncoder.readsInPlace(sourcePath: "/Volumes/SAM/BTU/clip.braw", managedRoot: "/Volumes/SAM_CACHE"))
     }
 
+    @Test func originalsOnTheXRWorkspaceAreReadInPlaceToo() {
+        for name in ["clip.mov", "clip.braw", "clip.mxf"] {
+            for proxies in [cache, "/Volumes/XR/S.A.M./Accelerant/Proxies"] {
+                #expect(ResolvePreviewEncoder.readsInPlace(sourcePath: "/Volumes/XR/_Archive/" + name, managedRoot: proxies))
+                #expect(ResolvePreviewEncoder.readsInPlace(sourcePath: "/Volumes/SAM/BTU/" + name, managedRoot: proxies))
+            }
+        }
+    }
+
     @Test func aCameraRAWProxyIsCurrentOnlyWhenColourManaged() {
         var braw = Asset(sourcePath: "/Volumes/SAM/BTU/12-02-2026/CAM01/BTU_A001_12020458_C001.braw")
         #expect(ResolvePreviewEncoder.isCameraRAW(braw))
@@ -52,13 +61,14 @@ import Testing
 
     @Test func otherLocationsAreStagedWhateverTheFormat() {
         for name in ["clip.mov", "clip.braw", "clip.mxf"] {
-            // Not on the SAM workspace: another volume, a look-alike volume name, the cache itself, a local folder.
-            #expect(!ResolvePreviewEncoder.readsInPlace(sourcePath: "/Volumes/XR/Accelerant/" + name, managedRoot: cache))
+            // Not on a NEXIS source workspace: a card, a look-alike volume name, the cache itself, a local folder.
+            #expect(!ResolvePreviewEncoder.readsInPlace(sourcePath: "/Volumes/CARD01/DCIM/" + name, managedRoot: cache))
+            #expect(!ResolvePreviewEncoder.readsInPlace(sourcePath: "/Volumes/XRTERRA-NAS/" + name, managedRoot: cache))
             #expect(!ResolvePreviewEncoder.readsInPlace(sourcePath: "/Volumes/SAM_OLD/BTU/" + name, managedRoot: cache))
             #expect(!ResolvePreviewEncoder.readsInPlace(sourcePath: "/Volumes/SAM_CACHE/Ingest/" + name, managedRoot: cache))
             #expect(!ResolvePreviewEncoder.readsInPlace(sourcePath: "/Users/sam/Movies/" + name, managedRoot: cache))
-            // On the SAM workspace, but the proxy would not go to SAM_CACHE.
-            #expect(!ResolvePreviewEncoder.readsInPlace(sourcePath: "/Volumes/SAM/BTU/" + name, managedRoot: "/Volumes/XR/S.A.M./Proxies"))
+            // On the SAM workspace, but the proxy would not go to a NEXIS workspace.
+            #expect(!ResolvePreviewEncoder.readsInPlace(sourcePath: "/Volumes/SAM/BTU/" + name, managedRoot: "/Users/sam/Movies/Proxies"))
             #expect(!ResolvePreviewEncoder.readsInPlace(sourcePath: "/Volumes/SAM/BTU/" + name, managedRoot: "/Volumes/SAM_CACHE_2/Proxies"))
         }
     }

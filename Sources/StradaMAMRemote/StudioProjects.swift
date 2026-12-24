@@ -470,12 +470,27 @@ final class StudioProjects: @unchecked Sendable {
         catalogs[id] = catalog
         return catalog
     }
+    private static let backupScratch = "sam-project-backup-"
+
+    /// Quitting mid-backup leaves its local copy behind. The name carries the process that made it, so a copy
+    /// is removed only once that process is gone.
+    static func clearBackupLeftovers(in folder: URL) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(backupScratch) {
+            guard let owner = name.dropFirst(backupScratch.count).split(separator: "-").first.flatMap({ pid_t($0) }), owner > 0,
+                  kill(owner, 0) != 0, errno == ESRCH else { continue }
+            try? fm.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
     // Create and verify a SQLite online snapshot locally, then publish the completed bundle on the chosen storage.
     func backup(_ id: String, to destination: URL) throws -> URL {
         struct Description: Codable { let project: StudioProject; let sources: [ProjectSource] }
         let fm = FileManager.default
         let unique = newID()
-        let local = fm.temporaryDirectory.appendingPathComponent(unique, isDirectory: true)
+        Self.clearBackupLeftovers(in: fm.temporaryDirectory)
+        let local = fm.temporaryDirectory
+            .appendingPathComponent("\(Self.backupScratch)\(ProcessInfo.processInfo.processIdentifier)-" + unique, isDirectory: true)
         let staging = destination.appendingPathComponent(".sam-backup-" + unique, isDirectory: true)
         let output = destination.appendingPathComponent("SAM-Project-" + unique, isDirectory: true)
         try fm.createDirectory(at: local, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

@@ -303,12 +303,21 @@ public final class ResolvePreviewEncoder {
     }
 
     /// Whether an original is rendered from where it sits instead of from an SSD working copy.
-    /// The answer depends only on location: an original on the NEXIS SAM workspace whose proxy goes to SAM_CACHE is
-    /// read in place, whatever its format (MOV, Blackmagic RAW, Sony X-OCN, ARRIRAW). Anything else is staged on the worker SSD.
+    /// The answer depends only on location: an original on the NEXIS SAM or XR workspace whose proxy goes to SAM_CACHE or XR
+    /// is read in place, whatever its format (MOV, Blackmagic RAW, Sony X-OCN, ARRIRAW). Anything else, such as a card or a
+    /// drive that can be unplugged mid-render, is staged on the worker SSD.
     /// `make` still confirms both paths are the real ATMOS mounts before it reads.
     public static func readsInPlace(sourcePath: String, managedRoot: String) -> Bool {
-        sourcePath.hasPrefix("/Volumes/SAM/") &&
-            (managedRoot == "/Volumes/SAM_CACHE" || managedRoot.hasPrefix("/Volumes/SAM_CACHE/"))
+        ["SAM", "XR"].contains(volume(of: sourcePath)) && ["SAM_CACHE", "XR"].contains(volume(of: managedRoot))
+    }
+
+    private static func volume(of path: String) -> String? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        return parts.count > 2 && parts[0].isEmpty && parts[1] == "Volumes" ? String(parts[2]) : nil
+    }
+
+    private func matchesNEXISMounts(_ paths: String...) -> Bool {
+        paths.allSatisfy { Self.volume(of: $0).map(matchesNEXISMount) == true }
     }
 
     private func matchesNEXISMount(_ name: String) -> Bool {
@@ -321,7 +330,7 @@ public final class ResolvePreviewEncoder {
             withUnsafeBytes(of: mount.f_mntfromname, value) == "ATMOS:" + name
     }
 
-    // An original that is not on the NEXIS SAM workspace is rendered from a private, independently verified SSD copy.
+    // An original that is not on a NEXIS workspace is rendered from a private, independently verified SSD copy.
     private func stageSource(_ url: URL, to copy: URL, expectedBytes: Int64) throws {
         let input = try openCameraFile(url)
         defer { try? input.close() }
@@ -382,8 +391,8 @@ public final class ResolvePreviewEncoder {
         // One rule for every format: where the original lives decides how it is read, never its codec or extension.
         if readInPlace {
             guard Self.readsInPlace(sourcePath: originalURL.path, managedRoot: root.path),
-                  matchesNEXISMount("SAM"), matchesNEXISMount("SAM_CACHE") else {
-                throw ResolvePreviewError("Reading an original in place requires the NEXIS SAM source and SAM_CACHE output volumes.")
+                  matchesNEXISMounts(originalURL.path, root.path) else {
+                throw ResolvePreviewError("Reading an original in place requires its NEXIS source and proxy volumes.")
             }
         }
         let conformURL = try conform?.verifiedURL(for: asset)
@@ -400,7 +409,7 @@ public final class ResolvePreviewEncoder {
         }
         let before = try fileStatus(originalURL, expectedBytes: asset.fileSize)
         func verifyOriginal() throws {
-            guard !readInPlace || (matchesNEXISMount("SAM") && matchesNEXISMount("SAM_CACHE")) else {
+            guard !readInPlace || matchesNEXISMounts(originalURL.path, root.path) else {
                 throw ResolvePreviewError("The NEXIS source or proxy workspace changed during this job.")
             }
             guard SourceFingerprint.compute(path: originalURL.path) == fingerprint,

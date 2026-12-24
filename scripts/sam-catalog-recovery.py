@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import plistlib
 import shutil
+import signal
 import sqlite3
 import subprocess
 import time
@@ -26,6 +27,24 @@ CONFIG = "NEXIS Recovery.json"
 STATUS = "NEXIS Recovery Status.json"
 SLOTS = ("Catalogue-A.zip", "Catalogue-B.zip")
 BUFFER = 4 * 1024 * 1024
+SCRATCH = "sam-catalog-"
+SPARE = 5 * 1000 ** 3
+stopping = False
+
+
+def stop(number, frame):
+    """S.A.M. is quitting: unwind normally, so a half-made copy is removed instead of left on the disk."""
+    global stopping
+    signal.signal(number, signal.SIG_IGN)  # A second request must not interrupt the clean-up.
+    stopping = True
+    raise SystemExit(0)
+
+
+def clear_leftovers():
+    """Removes copies a crash or power loss left behind. The capture lock is held, so none is in use."""
+    for path in Path(tempfile.gettempdir()).glob(SCRATCH + "*"):
+        if path.is_dir() and not path.is_symlink() and path.stat().st_uid == os.getuid():
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def require(condition, message):
@@ -95,6 +114,7 @@ def resources(support, movies):
 
 
 def db_check(db):
+    db.set_progress_handler(lambda: stopping, 1_000_000)  # Lets a quit interrupt a long check.
     require(db.execute("PRAGMA quick_check").fetchall() == [("ok",)], "SQLite integrity check failed")
     require(db.execute("PRAGMA foreign_key_check").fetchone() is None, "Broken database relationship")
 
@@ -114,7 +134,7 @@ def stage_databases(support, stage, files):
             dest = stage / member
             dest.parent.mkdir(parents=True, exist_ok=True)
             with contextlib.closing(sqlite3.connect(dest)) as copy:
-                source.backup(copy)
+                source.backup(copy, pages=20_000)  # In parts, so a quit is noticed between them.
                 copy.execute("PRAGMA journal_mode=DELETE").fetchone()
                 db_check(copy)
             staged[member] = dest
@@ -197,7 +217,13 @@ def capture(opts):
                     and local.get("archiveStamp") == stamp(vault / slot)):
                 print("NEXIS already holds the latest committed catalogue.")
                 return
-        with tempfile.TemporaryDirectory(prefix="sam-catalog-") as scratch:
+        clear_leftovers()
+        # The copy and its archive sit side by side. Never start one that would fill the disk renders also need.
+        needed = 2 * sum(path.stat().st_size for path in watch) + SPARE
+        free = shutil.disk_usage(tempfile.gettempdir()).free
+        require(free >= needed, "This Mac needs %d GB free to back up the catalogue; %d GB is available"
+                % (-(-needed // 1000 ** 3), free // 1000 ** 3))
+        with tempfile.TemporaryDirectory(prefix=SCRATCH) as scratch:
             tmp = Path(scratch)
             members = stage_databases(support, tmp / "capture", files)
             for name, source in extras.items():
@@ -317,6 +343,8 @@ def watch(opts):
             capture(args)
             update["captured"] = json.loads((directory/"Latest.json").read_text())["captured"]
         except Exception as err:
+            if stopping:
+                return
             update["error"] = str(err)
             if status.is_file():
                 update["captured"] = json.loads(status.read_text()).get("captured")
@@ -348,6 +376,7 @@ def main():
             action.add_argument("--to",required=True,type=Path,help="Home directory with no existing S.A.M. installation data")
     opts=parser.parse_args()
     os.umask(0o077)
+    signal.signal(signal.SIGTERM, stop)
     {"backup":capture, "watch":watch, "verify":restore, "restore":restore}[opts.command](opts)
 
 

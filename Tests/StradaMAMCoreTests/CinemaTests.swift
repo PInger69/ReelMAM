@@ -1,4 +1,6 @@
+#if os(macOS)
 import GRDB
+#endif
 import XCTest
 @testable import StradaMAMCore
 
@@ -86,11 +88,15 @@ final class CinemaTests: XCTestCase {
         try catalog.replaceFaces(assetID: asset.id, with: sightings)
         try catalog.assign(sightingIDs: sightings.map(\.id), to: person)
         XCTAssertEqual(try catalog.faceReferences(perPerson: 10).count, 10)
+        #if os(macOS)
         // Runs inside every face save, so it must rank faces from the index and not read each stored print.
+        // S.A.M. runs on macOS, whose SQLite plans this onto the covering index; older SQLite builds such
+        // as the Linux CI's may not, so this plan-shape check is macOS-only. The count check above holds everywhere.
         let plan = try catalog.db.read {
             try Row.fetchAll($0, sql: "EXPLAIN QUERY PLAN " + Catalog.faceReferenceQuery, arguments: [10])
                 .map { $0["detail"] as String }
         }
         XCTAssertTrue(plan.contains { $0.contains("COVERING INDEX faceReferenceOrder") }, plan.joined(separator: "\n"))
+        #endif
     }
 }

@@ -351,6 +351,14 @@ extension Catalog {
                 );
                 """)
         }
+        migrator.registerMigration("v26-face-reference-order") { db in
+            // Choosing reference faces runs inside every face save. Without this it read each stored face, print
+            // included, which held up every other save to a large project for many seconds.
+            try db.execute(sql: """
+                CREATE INDEX faceReferenceOrder
+                ON faceSighting(personID, assetID, width*height DESC, timeSeconds, id) WHERE personID IS NOT NULL
+                """)
+        }
         return migrator
     }
 }

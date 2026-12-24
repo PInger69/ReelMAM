@@ -281,17 +281,20 @@ public final class Catalog: Sendable {
     }
 
     static func faceReferences(_ db: Database, limit: Int) throws -> [FaceSighting] {
-        try FaceSighting.fetchAll(db, sql: """
-            SELECT * FROM faceSighting WHERE id IN (
-                SELECT id FROM (
-                    SELECT id, ROW_NUMBER() OVER (PARTITION BY personID ORDER BY takeSample, timeSeconds, id) AS n
-                    FROM (SELECT id, personID, timeSeconds,
-                        ROW_NUMBER() OVER (PARTITION BY personID, assetID ORDER BY width*height DESC, timeSeconds, id) AS takeSample
-                        FROM faceSighting WHERE personID IS NOT NULL)
-                ) WHERE n <= ?
-            )
-            """, arguments: [limit])
+        try FaceSighting.fetchAll(db, sql: faceReferenceQuery, arguments: [limit])
     }
+
+    /// The ordering matches the faceReferenceOrder index, so only the chosen faces are read in full.
+    static let faceReferenceQuery = """
+        SELECT * FROM faceSighting WHERE id IN (
+            SELECT id FROM (
+                SELECT id, ROW_NUMBER() OVER (PARTITION BY personID ORDER BY takeSample, timeSeconds, id) AS n
+                FROM (SELECT id, personID, timeSeconds,
+                    ROW_NUMBER() OVER (PARTITION BY personID, assetID ORDER BY width*height DESC, timeSeconds, id) AS takeSample
+                    FROM faceSighting WHERE personID IS NOT NULL)
+            ) WHERE n <= ?
+        )
+        """
 
     public func people() throws -> [Person] {
         try db.read { try Person.order(Column("name")).fetchAll($0) }

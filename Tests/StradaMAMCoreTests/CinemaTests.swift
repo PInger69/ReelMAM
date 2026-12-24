@@ -1,3 +1,4 @@
+import GRDB
 import XCTest
 @testable import StradaMAMCore
 
@@ -85,5 +86,11 @@ final class CinemaTests: XCTestCase {
         try catalog.replaceFaces(assetID: asset.id, with: sightings)
         try catalog.assign(sightingIDs: sightings.map(\.id), to: person)
         XCTAssertEqual(try catalog.faceReferences(perPerson: 10).count, 10)
+        // Runs inside every face save, so it must rank faces from the index and not read each stored print.
+        let plan = try catalog.db.read {
+            try Row.fetchAll($0, sql: "EXPLAIN QUERY PLAN " + Catalog.faceReferenceQuery, arguments: [10])
+                .map { $0["detail"] as String }
+        }
+        XCTAssertTrue(plan.contains { $0.contains("COVERING INDEX faceReferenceOrder") }, plan.joined(separator: "\n"))
     }
 }
